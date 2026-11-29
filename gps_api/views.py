@@ -1289,14 +1289,18 @@ def traccar_webhook(request):
                 is_enter = event_type == "geofenceEnter" or alarm_type == "geofenceenter"
 
                 if not (is_exit or is_enter) and lat is not None and lon is not None:
-                    if geofence_setting.center_lat and geofence_setting.center_lon and geofence_setting.radius:
+                    if (
+                        geofence_setting.center_latitude is not None and
+                        geofence_setting.center_longitude is not None and
+                        geofence_setting.max_radius is not None
+                    ):
                         distance = calculate_distance_meters(
                             float(lat),
                             float(lon),
-                            float(geofence_setting.center_lat),
-                            float(geofence_setting.center_lon)
+                            float(geofence_setting.center_latitude),
+                            float(geofence_setting.center_longitude)
                         )
-                        if distance > float(geofence_setting.radius):
+                        if distance > float(geofence_setting.max_radius):
                             is_exit = True
 
                 if is_exit:
@@ -1321,14 +1325,18 @@ def traccar_webhook(request):
                 user_lang = profile.language if (profile and profile.language in ['ar', 'en', 'tr']) else 'ar'
                 notif_title = titles.get(user_lang, titles['ar'])
                 notif_body = bodies.get(user_lang, bodies['ar'])
+                print('notif_body',notif_body)
+                print('notif_title',notif_title)
 
                 alarm_log = GPSAlarmLog.objects.create(
                     device=device,
                     event_type=save_type,
-                    message=notif_body,
-                    latitude=lat,
-                    longitude=lon,
-                    speed=current_speed,
+                
+                    title = notif_title,
+                    body = notif_body,
+                    called_sos_number=called_number,
+                    current_speed=current_speed
+                  
                 )
 
                 tokens = list(
