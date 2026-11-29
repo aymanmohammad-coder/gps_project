@@ -582,21 +582,30 @@ class EngineControlSMSAPI(APIView):
             )
 
         # 1. جلب الجهاز والتأكد من ملكيته للمستخدم
+               # 1. جلب الجهاز والتأكد من ملكيته للمستخدم
         device = get_object_or_404(GPSDevice, id=device_id, user=request.user)
 
-        # 2. التحقق من رمز الأمان (PIN Code) إذا كان مضبوطاً على الجهاز
-        if device.pin_code:
-            if not pin_code:
-                return Response(
-                    {"error": "يرجى إدخال رمز الأمان (pin_code) لتنفيذ هذه العملية."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-        else:
-                return Response(
-                    {"error": "لم يتم تعيين رمز أمان (PIN) لهذا الجهاز بعد. يرجى إعداده أولاً."},
-                    status=status.HTTP_400_BAD_REQUEST
-                    )
-       
+        # 2. التحقق من وجود رمز الأمان ومطابقته
+        if not device.pin_code:
+            return Response(
+                {"error": "لم يتم تعيين رمز أمان (PIN) لهذا الجهاز بعد. يرجى إعداده أولاً."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if not pin_code:
+            return Response(
+                {"error": "يرجى إدخال رمز الأمان (pin_code) لتنفيذ هذه العملية."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # التحقق الفعلي من صحة الرمز المدخل
+        is_valid_pin = check_password(pin_code, device.pin_code) or (pin_code == device.pin_code)
+        if not is_valid_pin:
+            return Response(
+                {"error": "رمز الأمان (PIN) غير صحيح."},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
 
         # 3. فحص الأمان: منع إيقاف المحرك إذا كانت سرعة السيارة أكبر من 20 كم/ساعة
         if action == 'stop':
