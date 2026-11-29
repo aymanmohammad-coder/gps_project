@@ -591,11 +591,11 @@ class EngineControlSMSAPI(APIView):
                     {"error": "يرجى إدخال رمز الأمان (pin_code) لتنفيذ هذه العملية."},
                     status=status.HTTP_400_BAD_REQUEST
                 )
-        else:
-            return Response(
-                {"error": "لم يتم تعيين رمز أمان (PIN) لهذا الجهاز بعد. يرجى إعداده أولاً."},
-                status=status.HTTP_400_BAD_REQUEST
-                )
+            else:
+                return Response(
+                    {"error": "لم يتم تعيين رمز أمان (PIN) لهذا الجهاز بعد. يرجى إعداده أولاً."},
+                    status=status.HTTP_400_BAD_REQUEST
+                    )
             # يدعم المقارنة سواء كان الرمز مشفراً بـ Django أو نصاً عادياً
             is_valid_pin = check_password(pin_code, device.pin_code) or (pin_code == device.pin_code)
             if not is_valid_pin:
