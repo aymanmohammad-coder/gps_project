@@ -41,7 +41,8 @@ INSTALLED_APPS = [
     'rest_framework.authtoken',
     'gps_api',
 ]
-TEXTBEE_API_KEY = "txb_NdKvKoClLSFzAmNURNy1ZNoTpLK0YNsu"
+#first _ TEXTBEE_API_KEY = "txb_NdKvKoClLSFzAmNURNy1ZNoTpLK0YNsu"
+TEXTBEE_API_KEY="txb_wNnPirT2S6fKDcwGG1PlVap28BCikl6L"
 TRACCAR_SERVER_IP="16.192.203.80"
 YOUR_SERVER_IP="16.192.203.80"
 TRACCAR_SERVER_URL = "http://16.192.203.80:8082/"     

@@ -584,7 +584,7 @@ class EngineControlSMSAPI(APIView):
         # 1. جلب الجهاز والتأكد من ملكيته للمستخدم
                # 1. جلب الجهاز والتأكد من ملكيته للمستخدم
         device = get_object_or_404(GPSDevice, id=device_id, user=request.user)
-
+# tme8 c7ts
         # 2. التحقق من وجود رمز الأمان ومطابقته
         if not device.pin_code:
             return Response(

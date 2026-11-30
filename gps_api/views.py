@@ -1364,7 +1364,8 @@ def traccar_webhook(request):
                     'status': 'processed',
                     'event_type': save_type,
                     'language': user_lang,
-                    'message': notif_body
+                    'message': notif_body,
+                    
                 }, status=200)
 
             return JsonResponse({'status': 'ignored', 'message': 'No active alarm condition matched'}, status=200)
