@@ -1259,6 +1259,8 @@ def traccar_webhook(request):
                             "tr": "Araç Durumu: Araç motoru çalıştırıldı 🟢"
                         }
                     else:
+                        save_type = 'ignitionoff'
+                        
                         bodies = {
                             "ar": "حالة المركبة: تم إطفاء محرك السيارة 🔴",
                             "en": "Vehicle Status: Vehicle engine turned OFF 🔴",
@@ -1334,8 +1336,7 @@ def traccar_webhook(request):
                 user_lang = profile.language if (profile and profile.language in ['ar', 'en', 'tr']) else 'ar'
                 notif_title = titles.get(user_lang, titles['ar'])
                 notif_body = bodies.get(user_lang, bodies['ar'])
-                print('notif_body',notif_body)
-                print('notif_title',notif_title)
+                
 
                 alarm_log = GPSAlarmLog.objects.create(
                     device=device,
