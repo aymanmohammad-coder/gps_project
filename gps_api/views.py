@@ -1357,6 +1357,7 @@ def traccar_webhook(request):
                 )
                 
                 channel_id = str(save_type).upper()
+                if user_lang !="ar" : channel_id="VG_STANDARD_NOTIFICATIONS_V1"
                 if is_engine==1 and user_lang=="ar" : channel_id="IGNITION_ON_R3_V1"
                 android_settings = messaging.AndroidConfig(
                     priority="high",
@@ -1383,7 +1384,7 @@ def traccar_webhook(request):
                         android=android_settings,
                     )
                     messaging.send_each_for_multicast(multicast_msg)
-                if user_lang !="ar" : channel_id="VG_STANDARD_NOTIFICATIONS_V1"
+                
                 return JsonResponse({
                     'status': 'processed',
                     'event_type': save_type,
