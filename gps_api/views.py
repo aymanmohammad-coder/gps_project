@@ -2518,6 +2518,8 @@ def safe_engine_stop(request, device_id):
         return JsonResponse({"error": f"Connection to Traccar failed: {str(e)}"}, status=500)
 
 
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
 def get_device_odometer(request, device_id):
     """جلب الإحصائيات اللحظية (الحالية + الكلية الحية بدون ازدواجية)"""
     device = get_object_or_404(GPSDevice, id=device_id, user=request.user)
