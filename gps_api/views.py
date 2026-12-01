@@ -1342,7 +1342,16 @@ def traccar_webhook(request):
                 tokens = list(
                     UserDeviceToken.objects.filter(user=user).values_list('fcm_token', flat=True)
                 )
+                channel_id = str(save_type).upper()
 
+                android_settings = messaging.AndroidConfig(
+                    priority="high",
+                    notification=messaging.AndroidNotification(
+                        channel_id=channel_id,
+                        click_action="FLUTTER_NOTIFICATION_CLICK",
+                        sound="default"
+                    )
+                )
                 if tokens:
                     multicast_msg = messaging.MulticastMessage(
                         notification=messaging.Notification(
@@ -1357,15 +1366,24 @@ def traccar_webhook(request):
                             "called_number": str(called_number or ""),
                         },
                         tokens=tokens,
+                        android=android_settings,
                     )
                     messaging.send_each_for_multicast(multicast_msg)
-
+                if user_lang!="ar" : channel_id="VG_STANDARD_NOTIFICATIONS_V1"
                 return JsonResponse({
                     'status': 'processed',
                     'event_type': save_type,
                     'language': user_lang,
                     'message': notif_body,
-                    
+                    'android_settings': {
+                    'priority': 'high',
+                    'notification': {
+                        'channel_id': channel_id,
+                        'click_action': 'FLUTTER_NOTIFICATION_CLICK',
+                        'sound': 'default'
+                    }
+                }
+                                
                 }, status=200)
 
             return JsonResponse({'status': 'ignored', 'message': 'No active alarm condition matched'}, status=200)
