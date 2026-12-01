@@ -15,7 +15,7 @@ from rest_framework.generics import DestroyAPIView
 from rest_framework.authentication import TokenAuthentication
 from rest_framework.pagination import PageNumberPagination
 from django.contrib.auth import authenticate
-from .models import UserProfile, UserDeviceToken
+from .models import UserProfile, UserDeviceToken,OdometerResetLog
 from .utils import send_textbee_sms
 
 from rest_framework.generics import RetrieveUpdateDestroyAPIView
@@ -2517,32 +2517,112 @@ def safe_engine_stop(request, device_id):
     except requests.exceptions.RequestException as e:
         return JsonResponse({"error": f"Connection to Traccar failed: {str(e)}"}, status=500)
 
-
+from datetime import datetime
+from django.utils import timezone
+from django.db.models import Max
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def get_device_odometer(request, device_id):
-    """جلب الإحصائيات اللحظية (الحالية + الكلية الحية بدون ازدواجية)"""
+    """جلب الإحصائيات اللحظية + آخر قيمة نهائية محفوظة"""
     device = get_object_or_404(GPSDevice, id=device_id, user=request.user)
-    odometer, _ = DeviceOdometer.objects.get_or_create(device=device)
     
-    # تحديث الرقم القياسي للسرعة إذا أرسل التطبيق سرعة حالية أعلى
+    # إذا لم يكن هناك عداد، أنشئه بتاريخ قديم ليشمل كل الرحلات السابقة
+    odometer, created = DeviceOdometer.objects.get_or_create(
+        device=device,
+        defaults={
+            'last_reset_at': timezone.make_aware(datetime(2000, 1, 1))
+        }
+    )
+    
+    if created:
+        # جلب أعلى سرعة من الرحلات السابقة عند الإنشاء لأول مرة
+        past_max = device.trips.aggregate(m=Max('max_speed'))['m'] or 0.0
+        if past_max > 0:
+            odometer.max_speed_record = round(past_max, 1)
+            odometer.save(update_fields=['max_speed_record'])
+
     live_speed = float(request.query_params.get('current_speed', 0.0))
     if live_speed > odometer.max_speed_record:
-        odometer.max_speed_record = live_speed
-        odometer.save(update_fields=['max_speed_record'])
+        odometer.max_speed_record = round(live_speed, 1)
+        odometer.save(update_fields=['max_speed_record', 'updated_at'])
 
     return Response({
         "device_id": device.id,
         "last_reset_at": odometer.last_reset_at,
         "current_trip": odometer.get_current_trip_stats(),
         "total_stats": odometer.get_live_total_stats(),
+        "saved_final_total": odometer.get_saved_final_stats(),
     }, status=status.HTTP_200_OK)
 
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def reset_device_odometer(request, device_id):
+    """تصفير عداد الرحلة الحالية أو التصفير الكلي مع حفظ القيمة النهائية"""
+    device = get_object_or_404(GPSDevice, id=device_id, user=request.user)
+    
+    # نوع التصفير: 'trip' (افتراضي) أو 'total' (كلي)
+    reset_type = request.data.get('reset_type', 'trip')
+
+    with transaction.atomic():
+        odometer, _ = DeviceOdometer.objects.select_for_update().get_or_create(device=device)
+        
+        if reset_type == 'total':
+            # 1. جلب الإحصائيات الكلية النهائية قبل التصفير
+            final_totals = odometer.get_live_total_stats()
+            
+            # 2. حفظ القيمة النهائية في سجل التصفير الكلي
+            OdometerResetLog.objects.create(
+                device=device,
+                final_distance=final_totals.get("distance", 0.0),
+                final_duration=final_totals.get("duration"),
+                final_max_speed=odometer.max_speed_record,
+            )
+            
+            # 3. تصفير جميع العدادات التراكمية والحالية
+            odometer.archived_distance = 0.0
+            odometer.archived_duration = (
+                timedelta(0) if isinstance(odometer.archived_duration, timedelta) else 0
+            )
+            odometer.max_speed_record = 0.0
+            odometer.last_reset_at = timezone.now()
+            odometer.save()
+            
+            message = "تم التصفير الكلي للعداد وحفظ القيمة النهائية بنجاح"
+
+        else:
+            # --- منطق تصفير الرحلة الحالية كما هو ---
+            current = odometer.get_current_trip_stats()
+            simulated_dist = float(request.data.get('simulated_distance', 0.0))
+            simulated_max_speed = float(request.data.get('current_max_speed', 0.0))
+            
+            distance_to_archive = current["distance"] if current["distance"] > 0 else simulated_dist
+            
+            odometer.archived_distance = round(odometer.archived_distance + distance_to_archive, 2)
+            odometer.archived_duration += current["duration"]
+            
+            if simulated_max_speed > odometer.max_speed_record:
+                odometer.max_speed_record = simulated_max_speed
+                
+            odometer.last_reset_at = timezone.now()
+            odometer.save()
+            
+            message = "تم تصفير عداد الرحلة الحالية وترحيل المسافة إلى الإجمالي بنجاح"
+
+    return Response({
+        "status": "success",
+        "reset_type": reset_type,
+        "message": message,
+        "current_trip": odometer.get_current_trip_stats(),
+        "total_stats": odometer.get_live_total_stats(),
+    }, status=status.HTTP_200_OK)
+
+################
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+
+def reset_device_odometer_1(request, device_id):
     """تصفير عداد الرحلة الحالية ونقل قيمتها إلى الأرشيف التراكمي"""
     device = get_object_or_404(GPSDevice, id=device_id, user=request.user)
     
