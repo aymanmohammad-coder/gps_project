@@ -1049,7 +1049,16 @@ class OilStatusAPI(APIView):
         needs_warning = km_remaining <= setting.warn_before_km
         is_overdue = km_remaining <= 0  # منتهى وتجاوز الحد تماماً
 
-        status_text = "سليم"
+       
+        if km_driven_since_change < 1000:
+            status_text = "ممتاز"
+        elif km_driven_since_change < 2000:
+            status_text = "جيد"
+        elif km_driven_since_change <= 4000:
+            status_text = "متوسط"
+        else:
+            status_text = "سيئ"
+            
         if is_overdue:
             status_text = "خطر! تم تجاوز مسافة صلاحية الزيت المحددة"
         elif needs_warning:
