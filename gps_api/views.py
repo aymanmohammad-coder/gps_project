@@ -126,6 +126,7 @@ import threading
 import time
 import requests
 from datetime import timedelta
+from datetime import datetime
 from django.conf import settings
 from django.utils import timezone
 from .utils import dispatch_device_command
@@ -2523,7 +2524,11 @@ def safe_engine_stop(request, device_id):
 def get_device_odometer(request, device_id):
     """جلب الإحصائيات اللحظية (الحالية + الكلية الحية بدون ازدواجية)"""
     device = get_object_or_404(GPSDevice, id=device_id, user=request.user)
-    odometer, _ = DeviceOdometer.objects.get_or_create(device=device)
+    odometer, created = DeviceOdometer.objects.get_or_create(
+    device=device,
+    defaults={'last_reset_at': timezone.make_aware(datetime(2000, 1, 1))} # تاريخ قديم ليشمل كل الرحلات السابقة
+)
+    #odometer, _ = DeviceOdometer.objects.get_or_create(device=device)
     
     # تحديث الرقم القياسي للسرعة إذا أرسل التطبيق سرعة حالية أعلى
     live_speed = float(request.query_params.get('current_speed', 0.0))
