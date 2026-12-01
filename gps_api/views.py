@@ -1208,6 +1208,7 @@ def traccar_webhook(request):
             is_alarm = False
             save_type = None
             called_number = None
+            is_engine=None
 
             # قاموس العناوين باللغات الثلاث
             titles = {
@@ -1239,7 +1240,9 @@ def traccar_webhook(request):
                 }
 
             # 🔑 [2] فحص تشغيل/إطفاء المحرك (ACC) أو قطع الكهرباء (يسبق السياج لتجنب التداخل)
+
             elif event_type in ["ignitionOn", "ignitionOff"] or alarm_type in ["ignition", "powercut", "poweroff"] or raw_evt_code in ["26", "27", "5"]:
+                
                 if alarm_type in ["powercut", "poweroff"] or raw_evt_code == "5":
                     is_alarm = True
                     save_type = 'ignition'
@@ -1253,6 +1256,7 @@ def traccar_webhook(request):
                     save_type = 'ignition'
                     is_on = (event_type == "ignitionOn" or alarm_type == "ignition" or raw_evt_code == "26")
                     if is_on:
+                        is_engine=1
                         bodies = {
                             "ar": "حالة المركبة: تم تشغيل محرك السيارة 🟢",
                             "en": "Vehicle Status: Vehicle engine turned ON 🟢",
@@ -1260,7 +1264,7 @@ def traccar_webhook(request):
                         }
                     else:
                         save_type = 'ignitionoff'
-                        
+                        is_engin=0   
                         bodies = {
                             "ar": "حالة المركبة: تم إطفاء محرك السيارة 🔴",
                             "en": "Vehicle Status: Vehicle engine turned OFF 🔴",
@@ -1341,7 +1345,6 @@ def traccar_webhook(request):
                 alarm_log = GPSAlarmLog.objects.create(
                     device=device,
                     event_type=save_type,
-                
                     title = notif_title,
                     body = notif_body,
                     called_sos_number=called_number,
@@ -1352,8 +1355,9 @@ def traccar_webhook(request):
                 tokens = list(
                     UserDeviceToken.objects.filter(user=user).values_list('fcm_token', flat=True)
                 )
+                
                 channel_id = str(save_type).upper()
-
+                if is_engine==1 and user_lang=="ar" : channel_id="IGNITION_ON_R3_V1"
                 android_settings = messaging.AndroidConfig(
                     priority="high",
                     notification=messaging.AndroidNotification(
@@ -1379,7 +1383,7 @@ def traccar_webhook(request):
                         android=android_settings,
                     )
                     messaging.send_each_for_multicast(multicast_msg)
-                if user_lang!="ar" : channel_id="VG_STANDARD_NOTIFICATIONS_V1"
+                if user_lang !="ar" : channel_id="VG_STANDARD_NOTIFICATIONS_V1"
                 return JsonResponse({
                     'status': 'processed',
                     'event_type': save_type,

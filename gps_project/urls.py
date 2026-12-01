@@ -82,7 +82,7 @@ urlpatterns = [
 #on Aws
 #git pull origin main
 #sudo systemctl restart gunicorn
-#sudo systemctl restart nginx
+#   
 
 
 #add limted device 
