@@ -158,21 +158,30 @@ class DeviceAllSettingsAPI(APIView):
             time.sleep(1.2)
 
         # ب) تحديث الاهتزاز وإرسال أمر SMS للجهاز
-        if max_vibration is not None:
-            vib_val = int(float(max_vibration))
+                # ج) تحديث الاهتزاز الفوري (131) + إنذار السحب (132)
+        if max_vibration is not None or 'vibration_active' in request.data:
+            vib_obj = VibrationSettings.objects.filter(device=device).first()
+            vib_val = int(float(max_vibration)) if max_vibration is not None else int(vib_obj.max_vibration if vib_obj else 5)
+
             VibrationSettings.objects.update_or_create(
                 device=device,
                 defaults={'max_vibration': vib_val, 'is_active': vibration_active}
             )
-            if vibration_active:
-                # ملاحظة: في iStartek نمرر مستوى الحساسية أو نستخدم الافتراضي في القاموس
-                ok, res, _ = dispatch_device_command(device, "shock_on")
-            else:
-                ok, res, _ = dispatch_device_command(device, "shock_off")
+
+            # 1. حساس الاهتزاز الفوري
+            shock_cmd = "shock_on" if vibration_active else "shock_off"
+            ok, res, _ = dispatch_device_command(device, shock_cmd)
             sms_logs.append({"setting": "vibration", "active": vibration_active, "success": ok, "detail": res})
             time.sleep(1.2)
 
-        # ج) تحديث النطاق الجغرافي وإرسال أمر SMS للجهاز
+            # 2. إنذار السحب (خاص بجهاز Istartek_VT200_L)
+            if device.model == "Istartek_VT200_L":
+                tow_cmd = "tow_on" if vibration_active else "tow_off"
+                ok_tow, res_tow, _ = dispatch_device_command(device, tow_cmd)
+                sms_logs.append({"setting": "tow_alarm", "active": vibration_active, "success": ok_tow, "detail": res_tow})
+                time.sleep(1.2)
+
+        ## ج) تحديث النطاق الجغرافي وإرسال أمر SMS للجهاز
         if any([geofence_type, max_geofence_radius, center_lat, center_lng, ne_lat, sw_lat]) or 'geofence_active' in request.data:
             geofence_defaults = {'is_active': geofence_active}
             if geofence_type is not None:        geofence_defaults['geofence_type'] = geofence_type
@@ -310,90 +319,6 @@ class SetSosNumbersView(APIView):
         return Response({
             "success": True,
             "message": "تم ضبط أرقام الطوارئ وتفعيل الاتصال والرسائل لجميع التنبيهات بنجاح.",
-            "device_name": device.name,
-            "device_model": device.model,
-            "executed_commands": executed_commands,
-            "saved_locally": {
-                "sos_number_1": emergency_obj.sos_number_1,
-                "sos_number_2": emergency_obj.sos_number_2,
-                "sos_number_3": emergency_obj.sos_number_3,
-            }
-        }, status=status.HTTP_200_OK)
-
-
-class SetSosNumbersView_1(APIView):
-    """
-    تعيين أرقام الطوارئ عبر SMS وحفظها محلياً، مع تفعيل الاتصال التلقائي لـ iStartek
-    """
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, pk):
-        device = get_object_or_404(GPSDevice, pk=pk, user=request.user)
-        
-        num1 = request.data.get("sos1")
-        num2 = request.data.get("sos2")
-        num3 = request.data.get("sos3")
-        
-        # تنظيف وتنسيق الأرقام المتوفرة فقط
-        raw_numbers = [format_syrian_phone(n) for n in [num1, num2, num3] if n]
-        if not raw_numbers:
-            return Response(
-                {"error": "يجب إدخال رقم طوارئ واحد على الأقل"}, 
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        executed_commands = []
-        success_sent_count = 0
-
-        # 1. في حال جهاز iStartek: إرسال الأرقام دفعة واحدة + تفعيل الاتصال الهاتفي عند الإنذار
-        if device.model == "Istartek_VT200_L":
-            phones_str = ",".join(raw_numbers[:3])
-            ok, res, _ = dispatch_device_command(device, "sos_set", phones=phones_str)
-            executed_commands.append({"command": "sos_set", "success": ok, "detail": res})
-            if ok:
-                success_sent_count += 1
-                time.sleep(1.5)
-                # تفعيل الاتصال الهاتفي بأرقام SOS عند حدوث أي تنبيه
-                ok_call, res_call, _ = dispatch_device_command(device, "enable_call_alerts")
-                executed_commands.append({"command": "enable_call_alerts", "success": ok_call, "detail": res_call})
-                time.sleep(1.5)
-                # تفعيل الرسائل النصية أيضاً
-                ok_sms, res_sms, _ = dispatch_device_command(device, "enable_sms_alerts")
-                executed_commands.append({"command": "enable_sms_alerts", "success": ok_sms, "detail": res_sms})
-
-        # 2. في حال جهاز Coban: إرسال كل رقم بأمر مستقل (تفعيل تنبيهات SMS الافتراضية)
-        elif device.model == "Copon_303F":
-            for phone in raw_numbers:
-                ok, res, _ = dispatch_device_command(device, "sos_set", phone=phone)
-                executed_commands.append({"command": f"sos_set ({phone})", "success": ok, "detail": res})
-                if ok:
-                    success_sent_count += 1
-                time.sleep(1.5)
-        else:
-            return Response(
-                {"error": f"نوع الجهاز ({device.model}) غير مدعوم."}, 
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if success_sent_count == 0:
-            return Response(
-                {"error": "فشل إرسال رسائل الأوامر بالكامل عبر بوابة Textbee", "details": executed_commands}, 
-                status=status.HTTP_502_BAD_GATEWAY
-            )
-            
-        # حفظ وتحديث البيانات محلياً في جدول EmergencyNumbers
-        emergency_obj, _ = EmergencyNumbers.objects.update_or_create(
-            device=device,
-            defaults={
-                "sos_number_1": num1 if num1 else None,
-                "sos_number_2": num2 if num2 else None,
-                "sos_number_3": num3 if num3 else None,
-            }
-        )
-        
-        return Response({
-            "success": True,
-            "message": "تم ضبط أرقام الطوارئ وتفعيل التنبيهات المناسبة للجهاز بنجاح.",
             "device_name": device.name,
             "device_model": device.model,
             "executed_commands": executed_commands,
@@ -690,3 +615,71 @@ class EngineControlSMSAPI(APIView):
                 "details": result
             }, status=status.HTTP_502_BAD_GATEWAY)
 
+
+import time
+from .models import GPSDevice
+from .utils import dispatch_device_command
+
+class DeviceCallAlertsAPI(APIView):
+    """
+    API مستقل لتفعيل أو إيقاف الاتصال الهاتفي بأرقام SOS
+    """
+    authentication_classes = [TokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def _to_bool(self, val):
+        if isinstance(val, bool):
+            return val
+        return str(val).strip().lower() in ['true', '1', 'yes']
+
+    def post(self, request):
+        device_id = request.data.get('device_id')
+        if not device_id or 'enable' not in request.data:
+            return Response({"error": "حقلا 'device_id' و 'enable' مطلوبان"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            device = GPSDevice.objects.get(user=request.user, id=device_id)
+        except GPSDevice.DoesNotExist:
+            return Response({"error": "الجهاز غير موجود"}, status=status.HTTP_403_FORBIDDEN)
+
+        if device.model != "Istartek_VT200_L":
+            return Response({"error": "هذا الطراز لا يدعم الاتصال التلقائي."}, status=status.HTTP_400_BAD_REQUEST)
+
+        emergency = getattr(device, 'emergency_numbers', None)
+        sos_slots = []
+        if emergency:
+            if emergency.sos_number_1: sos_slots.append((1, emergency.sos_number_1))
+            if emergency.sos_number_2: sos_slots.append((2, emergency.sos_number_2))
+            if emergency.sos_number_3: sos_slots.append((3, emergency.sos_number_3))
+
+        if not sos_slots:
+            return Response({"error": "يرجى إضافة رقم طوارئ واحد على الأقل أولاً."}, status=status.HTTP_400_BAD_REQUEST)
+
+        enable = self._to_bool(request.data.get('enable'))
+        sms_results = []
+        all_succeeded = True
+
+        # 1. عند التفعيل: تفعيل توليد الأحداث (22, 25, 34, 35) أولاً
+        if enable:
+            ok_ev, res_ev, _ = dispatch_device_command(device, "enable_events_gprs")
+            sms_results.append({"step": "enable_events", "success": ok_ev, "detail": res_ev})
+            if not ok_ev:
+                all_succeeded = False
+            time.sleep(1.2)
+
+        # 2. تفعيل أو إيقاف الاتصال لكل رقم مسجل
+        for index, (slot_num, phone) in enumerate(sos_slots):
+            cmd_key = f"enable_call_alerts_{slot_num}" if enable else f"disable_call_alerts_{slot_num}"
+            ok, res, _ = dispatch_device_command(device, cmd_key)
+            if not ok:
+                all_succeeded = False
+
+            sms_results.append({"slot": slot_num, "phone": phone, "success": ok, "detail": res})
+            if index < len(sos_slots) - 1:
+                time.sleep(1.2)
+
+        return Response({
+            "message": "تم تنفيذ العملية بنجاح",
+            "call_alerts_active": enable,
+            "results": sms_results
+        }, status=status.HTTP_200_OK if all_succeeded else status.HTTP_207_MULTI_STATUS)

@@ -1351,7 +1351,7 @@ def traccar_webhook(request):
                     current_speed=current_speed
                   
                 )
-
+    
                 tokens = list(
                     UserDeviceToken.objects.filter(user=user).values_list('fcm_token', flat=True)
                 )
@@ -1359,6 +1359,7 @@ def traccar_webhook(request):
                 channel_id = str(save_type).upper()
                 if user_lang !="ar" : channel_id="VG_STANDARD_NOTIFICATIONS_V1"
                 if is_engine==1 and user_lang=="ar" : channel_id="IGNITION_ON_R3_V1"
+
                 android_settings = messaging.AndroidConfig(
                     priority="high",
                     notification=messaging.AndroidNotification(
