@@ -295,13 +295,6 @@ class DeviceOdometer(models.Model):
     last_reset_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
-    # --- الحقول الجديدة للاحتفاظ بآخر قيمة نهائية قبل التصفير الكلي ---
-    last_final_distance = models.FloatField(default=0.0, help_text="المسافة الكلية النهائية قبل التصفير الكلي")
-    last_final_duration = models.IntegerField(default=0, help_text="المدة الكلية النهائية بالثواني")
-    last_final_avg_speed = models.FloatField(default=0.0, help_text="متوسط السرعة الكلي النهائي")
-    last_final_max_speed = models.FloatField(default=0.0, help_text="أقصى سرعة نهائية")
-    last_full_reset_at = models.DateTimeField(null=True, blank=True, help_text="تاريخ آخر تصفير كلي")
-
     def get_current_trip_stats(self):
         """حساب إحصائيات الرحلة الحالية (المسافة، المدة، متوسط السرعة، وأقصى سرعة حالية)"""
         trips = self.device.trips.filter(end_time__gt=self.last_reset_at)
@@ -331,20 +324,28 @@ class DeviceOdometer(models.Model):
 
         return {
             "total_distance": live_total_dist,
-            "total_duration": live_total_dur,  # أضفناها لتسهيل حفظ المدة الكلية بدقة
             "total_avg_speed": live_total_avg_speed,
             "max_speed_record": round(self.max_speed_record, 1),
         }
 
-    def get_saved_final_stats(self):
-        """إرجاع آخر قيمة نهائية محفوظة قبل التصفير الكلي"""
-        return {
-            "total_distance": round(self.last_final_distance, 2),
-            "total_duration": self.last_final_duration,
-            "total_avg_speed": round(self.last_final_avg_speed, 1),
-            "max_speed_record": round(self.last_final_max_speed, 1),
-            "reset_at": self.last_full_reset_at,
-        }
-
     def __str__(self):
         return f"Odometer for {self.device.name}"
+
+
+# ==================== SIGNALS ====================
+
+@receiver(post_save, sender=GPSDevice)
+def create_device_odometer(sender, instance, created, **kwargs):
+    """1. إنشاء سجل عداد تلقائياً عند إضافة جهاز جديد"""
+    if created:
+        DeviceOdometer.objects.get_or_create(device=instance)
+
+
+@receiver(post_save, sender=GPSTrip)
+def update_odometer_max_speed(sender, instance, created, **kwargs):
+    """2. تحديث الرقم القياسي للسرعة تلقائياً عند وصول أي رحلة جديدة من Traccar"""
+    if created and instance.max_speed > 0:
+        odometer, _ = DeviceOdometer.objects.get_or_create(device=instance.device)
+        if instance.max_speed > odometer.max_speed_record:
+            odometer.max_speed_record = round(instance.max_speed, 1)
+            odometer.save(update_fields=['max_speed_record', 'updated_at'])
