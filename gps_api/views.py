@@ -2516,8 +2516,8 @@ def safe_engine_stop(request, device_id):
             
     except requests.exceptions.RequestException as e:
         return JsonResponse({"error": f"Connection to Traccar failed: {str(e)}"}, status=500)
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
+
+
 def get_device_odometer(request, device_id):
     """جلب الإحصائيات اللحظية (الحالية + الكلية الحية بدون ازدواجية)"""
     device = get_object_or_404(GPSDevice, id=device_id, user=request.user)
@@ -2569,6 +2569,6 @@ def reset_device_odometer(request, device_id):
     return Response({
         "status": "success",
         "message": "تم تصفير عداد الرحلة الحالية وترحيل المسافة إلى الإجمالي بنجاح",
-        "current_trip": odometer.get_current_trip_stats(),
-        "total_stats": odometer.get_live_total_stats(),
+        "current_trip": odometer.get_current_trip_stats(),   # ستعود 0.0 تلقائياً
+        "total_stats": odometer.get_live_total_stats(),      # ستبقى محتفظة بالرقم الكلي بدون نقصان أو ازدواجية
     }, status=status.HTTP_200_OK)
