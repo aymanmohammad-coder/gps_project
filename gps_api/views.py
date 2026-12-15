@@ -2042,12 +2042,12 @@ class ChangeDevicePinAPIView(APIView):
     authentication_classes = [TokenAuthentication]
     permission_classes = [IsAuthenticated]
 
-    def post(self, request, pk):
+    def post(self, request, device_id):
 
         # 1. الحصول على الجهاز والتحقق من ملكيته
         try:
             device = GPSDevice.objects.get(
-                pk=pk,
+                pk=device_id,
                 user=request.user
             )
         except GPSDevice.DoesNotExist:
