@@ -2030,63 +2030,77 @@ class CreateOrUpdatePinCodeView(APIView):
         return Response({"message": "تم تعيين رمز الـ PIN الخاص بالجهاز بنجاح"}, status=status.HTTP_200_OK)
 
 
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework import status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.authentication import TokenAuthentication
+from django.contrib.auth.hashers import make_password, check_password
+
 
 class ChangeDevicePinAPIView(APIView):
+    authentication_classes = [TokenAuthentication]
     permission_classes = [IsAuthenticated]
 
-    def post(self, request, device_id):
+    def post(self, request, pk):
 
-        old_pin = request.data.get('old_pin')
-        new_pin = request.data.get('new_pin')
+        # 1. الحصول على الجهاز والتحقق من ملكيته
+        try:
+            device = GPSDevice.objects.get(
+                pk=pk,
+                user=request.user
+            )
+        except GPSDevice.DoesNotExist:
+            return Response({
+                "status": "error",
+                "message": "الجهاز غير موجود أو لا تملك الصلاحية."
+            }, status=status.HTTP_404_NOT_FOUND)
 
-        # التحقق من إدخال القيم
+        # 2. استقبال PIN القديم والجديد
+        old_pin = request.data.get("old_pin")
+        new_pin = request.data.get("new_pin")
+
         if not old_pin or not new_pin:
             return Response({
                 "status": "error",
                 "message": "يرجى إدخال PIN القديم و PIN الجديد."
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # التحقق من طول PIN الجديد
+        # 3. التأكد من وجود PIN سابق
+        if not device.pin_code:
+            return Response({
+                "status": "error",
+                "message": "لم يتم تعيين PIN لهذا الجهاز مسبقاً."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # 4. التحقق من PIN القديم باستخدام check_password
+        if not check_password(old_pin, device.pin_code):
+            return Response({
+                "status": "error",
+                "message": "PIN القديم غير صحيح."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # 5. التحقق من PIN الجديد
         if not new_pin.isdigit() or not (4 <= len(new_pin) <= 12):
             return Response({
                 "status": "error",
                 "message": "PIN الجديد يجب أن يتكون من 4 إلى 12 رقماً."
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # التحقق من ملكية الجهاز
-        try:
-            device = GPSDevice.objects.get(
-                id=device_id,
-                user=request.user
-            )
-        except GPSDevice.DoesNotExist:
-            return Response({
-                "status": "error",
-                "message": "الجهاز غير موجود أو غير مصرح لك بالوصول إليه."
-            }, status=status.HTTP_404_NOT_FOUND)
-
-        # التحقق من PIN القديم
-        if device.pin_code != old_pin:
-            return Response({
-                "status": "error",
-                "message": "PIN القديم غير صحيح."
-            }, status=status.HTTP_400_BAD_REQUEST)
-
-        # منع استخدام نفس PIN القديم
-        if old_pin == new_pin:
+        # 6. منع إعادة استخدام PIN القديم
+        if check_password(new_pin, device.pin_code):
             return Response({
                 "status": "error",
                 "message": "PIN الجديد يجب أن يكون مختلفاً عن PIN القديم."
             }, status=status.HTTP_400_BAD_REQUEST)
 
-        # تحديث PIN
-        device.pin_code = new_pin
-        device.save(update_fields=['pin_code'])
+        # 7. تشفير PIN الجديد وحفظه
+        device.pin_code = make_password(new_pin)
+        device.save(update_fields=["pin_code"])
 
         return Response({
             "status": "success",
-            "message": "تم تغيير PIN Code بنجاح.",
-            "device_id": device.id
+            "message": "تم تغيير PIN بنجاح."
         }, status=status.HTTP_200_OK)
     
 # 2. API التحقق من الـ PIN Code (قبل تنفيذ الأوامر الحساسة)
