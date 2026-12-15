@@ -2029,15 +2029,6 @@ class CreateOrUpdatePinCodeView(APIView):
         
         return Response({"message": "تم تعيين رمز الـ PIN الخاص بالجهاز بنجاح"}, status=status.HTTP_200_OK)
 
-
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.authentication import TokenAuthentication
-from django.contrib.auth.hashers import make_password, check_password
-
-
 class ChangeDevicePinAPIView(APIView):
     authentication_classes = [TokenAuthentication]
     permission_classes = [IsAuthenticated]
@@ -2700,3 +2691,75 @@ def reset_device_odometer(request, device_id):
         "current_trip": odometer.get_current_trip_stats(),   # ستعود 0.0 تلقائياً
         "total_stats": odometer.get_live_total_stats(),      # ستبقى محتفظة بالرقم الكلي بدون نقصان أو ازدواجية
     }, status=status.HTTP_200_OK)
+
+
+from decimal import Decimal, InvalidOperation
+
+
+class SetInstallationOdometerAPIView(APIView):
+
+    authentication_classes = [TokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, device_id):
+
+        # 1. التحقق من ملكية الجهاز
+        try:
+            device = GPSDevice.objects.get(
+                id=device_id,
+                user=request.user
+            )
+        except GPSDevice.DoesNotExist:
+            return Response({
+                "status": "error",
+                "message": "الجهاز غير موجود أو لا تملك الصلاحية."
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        # 2. استقبال قراءة العداد
+        odometer = request.data.get("odometer")
+
+        if odometer is None or odometer == "":
+            return Response({
+                "status": "error",
+                "message": "يرجى إدخال قراءة عداد السيارة."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # 3. التحقق من صحة القيمة
+        try:
+            odometer = Decimal(str(odometer))
+
+            if not odometer.is_finite() or odometer < 0:
+                raise ValueError
+
+            if odometer > Decimal("9999999999.99"):
+                raise ValueError
+
+        except (InvalidOperation, ValueError):
+            return Response({
+                "status": "error",
+                "message": "قراءة العداد غير صحيحة."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # 4. منع تغيير القراءة الأصلية بعد تسجيلها
+        if device.odometer_installation_date is not None:
+            return Response({
+                "status": "error",
+                "message": "تم تسجيل قراءة العداد الأصلية لهذا الجهاز مسبقاً."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # 5. حفظ القراءة الأصلية
+        device.installation_odometer = odometer
+        device.odometer_installation_date = timezone.now()
+
+        device.save(update_fields=[
+            "installation_odometer",
+            "odometer_installation_date"
+        ])
+
+        return Response({
+            "status": "success",
+            "message": "تم تسجيل قراءة عداد السيارة عند تركيب الجهاز بنجاح.",
+            "device_id": device.id,
+            "installation_odometer": str(device.installation_odometer),
+            "installation_date": device.odometer_installation_date
+        }, status=status.HTTP_200_OK)

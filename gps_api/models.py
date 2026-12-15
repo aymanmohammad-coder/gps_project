@@ -47,6 +47,11 @@ class GPSDevice(models.Model):
     is_acc_cut = models.BooleanField(default=False, help_text="True = المحرك مقطوع، False = المحرك موصول")
     acc_alert_active = models.BooleanField(default=True, help_text="تفعيل أو إلغاء تنبيه تشغيل/إطفاء المحرك ACC")
     is_engine_stopped = models.BooleanField(default=False, help_text="حالة إيقاف المحرك عن بعد")
+   
+
+# قراءة عداد السيارة عند تركيب جهاز GPS
+    installation_odometer = models.DecimalField( max_digits=12,decimal_places=2, default=0, help_text="قراءة عداد السيارة بالكيلومتر عند تركيب جهاز GPS")
+    odometer_installation_date = models.DateTimeField( null=True,blank=True,help_text="تاريخ تسجيل قراءة العداد عند تركيب الجهاز" )
     created_at = models.DateTimeField(auto_now_add=True)
     @property
     def days_left(self):

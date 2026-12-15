@@ -1,6 +1,6 @@
 from django.contrib import admin
 from django.urls import path
-from gps_api.views import LiveGPSLocationAPI,ChangePasswordAPI,UpdateUserLanguageAPI
+from gps_api.views import LiveGPSLocationAPI,ChangePasswordAPI, SetInstallationOdometerAPIView,UpdateUserLanguageAPI
 from gps_api.views import AddGPSDeviceAPI,GetMyDevicesAPI,VehicleLicenseAPI
 from gps_api.views import OilChangeRecordAPI, OilStatusAPI,CreateOrUpdatePinCodeView ,VerifyPinCodeView
 from gps_api.views import UserProfileAPI,RegisterAPI, LoginAPI, LogoutAPI,VerifyOTPAPI,ForgetPasswordRequestAPI,ResetPasswordConfirmAPI
@@ -55,7 +55,7 @@ urlpatterns = [
     path('api/gps/<int:device_id>/change-pin/', ChangeDevicePinAPIView.as_view(),name='change-device-pin'),
 # رابط المزامنة والسحب التلقائي (POST)
     path('api/gps/devices/<int:device_id>/trips/sync/', SyncTraccarTripsView.as_view(), name='sync-traccar-trips'),
-    
+    path('api/gps/<int:device_id>/set-installation-odometer/',SetInstallationOdometerAPIView.as_view(), name='set-installation-odometer'),
     # رابط العرض العادي للسجلات من قاعدة بياناتك (GET)
     path('api/gps/devices/<int:device_id>/trips/', GPSTripListView.as_view(), name='gps-device-trips'),
     path('api/device/<int:device_id>/battery/', get_device_battery_status, name='device_battery'),
