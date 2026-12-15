@@ -2768,3 +2768,39 @@ class SetInstallationOdometerAPIView(APIView):
             "installation_odometer": str(device.installation_odometer),
             "installation_date": device.odometer_installation_date
         }, status=status.HTTP_200_OK)
+
+class GetInstallationOdometerAPIView(APIView):
+
+    authentication_classes = [TokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, device_id):
+
+        # التحقق من ملكية الجهاز
+        try:
+            device = GPSDevice.objects.get(
+                id=device_id,
+                user=request.user
+            )
+        except GPSDevice.DoesNotExist:
+            return Response({
+                "status": "error",
+                "message": "الجهاز غير موجود أو لا تملك الصلاحية."
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        # التحقق من تسجيل قراءة العداد
+        if device.odometer_installation_date is None:
+            return Response({
+                "status": "error",
+                "message": "لم يتم تسجيل قراءة العداد لهذا الجهاز بعد.",
+                "installation_odometer": None,
+                "installation_date": None
+            }, status=status.HTTP_200_OK)
+
+        return Response({
+            "status": "success",
+            "device_id": device.id,
+            "device_name": device.name,
+            "installation_odometer": str(device.installation_odometer),
+            "installation_date": device.odometer_installation_date
+        }, status=status.HTTP_200_OK)
