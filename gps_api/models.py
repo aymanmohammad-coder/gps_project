@@ -238,31 +238,43 @@ class GPSAlarmLog(models.Model):
 
 
 class GPSTrip(models.Model):
-    device = models.ForeignKey(GPSDevice, on_delete=models.CASCADE, related_name='trips')
-    
-    # تفاصيل النقطة الأولى والأخيرة من Traccar
+    device = models.ForeignKey(
+        GPSDevice,
+        on_delete=models.CASCADE,
+        related_name='trips'
+    )
+
+    # نقطة البداية والنهاية
     start_lat = models.FloatField()
     start_lon = models.FloatField()
     end_lat = models.FloatField()
     end_lon = models.FloatField()
-    
-    # التوقيت والمسافة المحسوبة من سيرفر Traccar
+
+    # التوقيت والمسافة
     start_time = models.DateTimeField()
     end_time = models.DateTimeField()
     distance = models.FloatField(help_text="المسافة بالكيلومتر")
     duration = models.IntegerField(help_text="مدة الرحلة بالثواني")
 
-    max_speed = models.FloatField(default=0.0, help_text="أقصى سرعة في الرحلة (كم/س)")  # <-- أضف هذا الحقل
-  
-    # حقل لمنع تكرار سحب نفس الرحلة من Traccar
-    # Traccar لا يملك ID ثابت للرحلة، لذا سنقوم بتركيب بصمة فريدة (unique hash) تجمع بين وقت البداية والنهاية والمعرف
-    trip_signature = models.CharField(max_length=100, unique=True, db_index=True)
+    # السرعات
+    max_speed = models.FloatField(
+        default=0.0,
+        help_text="أقصى سرعة في الرحلة (كم/س)"
+    )
+
+    average_speed = models.FloatField(
+        default=0.0,
+        help_text="متوسط السرعة في الرحلة (كم/س)"
+    )
+
+    # منع التكرار
+    trip_signature = models.CharField(
+        max_length=100,
+        unique=True,
+        db_index=True
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
-
-    def __str__(self):
-        return f"Trip for {self.device.name} [{self.distance} km]"
-
-
 
 
 from django.db import models

@@ -4,7 +4,7 @@ from gps_api.views import LiveGPSLocationAPI,ChangePasswordAPI,UpdateUserLanguag
 from gps_api.views import AddGPSDeviceAPI,GetMyDevicesAPI,VehicleLicenseAPI
 from gps_api.views import OilChangeRecordAPI, OilStatusAPI,CreateOrUpdatePinCodeView ,VerifyPinCodeView
 from gps_api.views import UserProfileAPI,RegisterAPI, LoginAPI, LogoutAPI,VerifyOTPAPI,ForgetPasswordRequestAPI,ResetPasswordConfirmAPI
-from gps_api.views import  traccar_webhook ,GPSAlarmLogListView,GPSAlarmLogDeviceListView
+from gps_api.views import  traccar_webhook ,GPSAlarmLogListView,GPSAlarmLogDeviceListView,ChangeDevicePinAPIView
 from gps_api.views import SyncTraccarTripsView, GPSTripListView,get_full_battery_status,get_device_battery_status,safe_engine_stop
 from gps_api.views_sms import DeviceCallAlertsAPI,AccControlAPI,DeviceAllSettingsAPI,EngineControlSMSAPI,ToggleMicView,SetSosNumbersView,GetSosNumbersView
 from gps_api.views import GPSDeviceDetailAPIView,DeleteGPSAlarmLogAPIView,ClearDeviceAlarmLogsView,get_device_odometer,reset_device_odometer
@@ -52,7 +52,7 @@ urlpatterns = [
     path('api/gps/devices/<int:device_id>/logs/', GPSAlarmLogDeviceListView.as_view(), name='gps-device-alarm-logs'),
     path('api/gps/<int:pk>/set-pin/', CreateOrUpdatePinCodeView.as_view(), name='set-gps-pin'),
     path('api/gps/<int:pk>/verify-pin/', VerifyPinCodeView.as_view(), name='verify-gps-pin'),
-
+    path('api/gps/<int:device_id>/change-pin/', ChangeDevicePinAPIView.as_view(),name='change-device-pin'),
 # رابط المزامنة والسحب التلقائي (POST)
     path('api/gps/devices/<int:device_id>/trips/sync/', SyncTraccarTripsView.as_view(), name='sync-traccar-trips'),
     
@@ -85,7 +85,7 @@ urlpatterns = [
 #on Aws
 #git pull origin main
 #sudo systemctl restart gunicorn
-#   
+#   sudo systemctl restart nginx
 
 
 #add limted device 

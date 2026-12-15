@@ -2030,6 +2030,65 @@ class CreateOrUpdatePinCodeView(APIView):
         return Response({"message": "تم تعيين رمز الـ PIN الخاص بالجهاز بنجاح"}, status=status.HTTP_200_OK)
 
 
+
+class ChangeDevicePinAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, device_id):
+
+        old_pin = request.data.get('old_pin')
+        new_pin = request.data.get('new_pin')
+
+        # التحقق من إدخال القيم
+        if not old_pin or not new_pin:
+            return Response({
+                "status": "error",
+                "message": "يرجى إدخال PIN القديم و PIN الجديد."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # التحقق من طول PIN الجديد
+        if not new_pin.isdigit() or not (4 <= len(new_pin) <= 12):
+            return Response({
+                "status": "error",
+                "message": "PIN الجديد يجب أن يتكون من 4 إلى 12 رقماً."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # التحقق من ملكية الجهاز
+        try:
+            device = GPSDevice.objects.get(
+                id=device_id,
+                user=request.user
+            )
+        except GPSDevice.DoesNotExist:
+            return Response({
+                "status": "error",
+                "message": "الجهاز غير موجود أو غير مصرح لك بالوصول إليه."
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        # التحقق من PIN القديم
+        if device.pin_code != old_pin:
+            return Response({
+                "status": "error",
+                "message": "PIN القديم غير صحيح."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # منع استخدام نفس PIN القديم
+        if old_pin == new_pin:
+            return Response({
+                "status": "error",
+                "message": "PIN الجديد يجب أن يكون مختلفاً عن PIN القديم."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # تحديث PIN
+        device.pin_code = new_pin
+        device.save(update_fields=['pin_code'])
+
+        return Response({
+            "status": "success",
+            "message": "تم تغيير PIN Code بنجاح.",
+            "device_id": device.id
+        }, status=status.HTTP_200_OK)
+    
 # 2. API التحقق من الـ PIN Code (قبل تنفيذ الأوامر الحساسة)
 class VerifyPinCodeView(APIView):
     authentication_classes = [TokenAuthentication]
@@ -2138,39 +2197,80 @@ class SyncTraccarTripsView(APIView):
                 {"error": f"خطأ أثناء الاتصال بالشبكة مع سيرفر Traccar: {str(e)}"}, 
                 status=status.HTTP_502_BAD_GATEWAY
             )
-
-        # 4. معالجة الرحلات القادمة وحفظها تلقائياً في قاعدة البيانات مع منع التكرار
+        # 4. معالجة الرحلات وحفظها
         saved_count = 0
+
         for trip_data in traccar_trips:
+
             s_time = parse_datetime(trip_data.get('startTime'))
             e_time = parse_datetime(trip_data.get('endTime'))
-            
-            # توليد بصمة فريدة (Unique MD5 Hash) لكل رحلة لمنع تكرار السجلات عند إعادة المزامنة
-            raw_sig = f"{device.traccar_id}_{trip_data.get('startTime')}_{trip_data.get('endTime')}"
-            signature = hashlib.md5(raw_sig.encode('utf-8')).hexdigest()
 
-            # التحقق إذا كانت الرحلة مسجلة مسبقاً يتم تخطيها فوراً
-            if GPSTrip.objects.filter(trip_signature=signature).exists():
+            # إنشاء بصمة فريدة للرحلة
+            raw_sig = (
+                f"{device.traccar_id}_"
+                f"{trip_data.get('startTime')}_"
+                f"{trip_data.get('endTime')}"
+            )
+
+            signature = hashlib.md5(
+                raw_sig.encode('utf-8')
+            ).hexdigest()
+
+            # منع التكرار
+            if GPSTrip.objects.filter(
+                trip_signature=signature
+            ).exists():
                 continue
 
-            # تحويل المسافة من متر (وحدة Traccar الافتراضية) إلى كيلومتر
-            distance_km = round(trip_data.get('distance', 0) / 1000.0, 2)
+            # تحويل المسافة من متر إلى كيلومتر
+            distance_km = round(
+                float(trip_data.get('distance') or 0) / 1000,
+                2
+            )
 
-            # تسجيل الرحلة تلقائياً في قاعدة البيانات
+            # المدة بالثواني
+            duration_seconds = int(
+                trip_data.get('duration') or 0
+            )
+
+            # أقصى سرعة من Traccar
+            max_speed = float(
+                trip_data.get('maxSpeed') or 0
+            )
+
+            # متوسط السرعة (كم/ساعة)
+            if duration_seconds > 0:
+                average_speed = round(
+                    distance_km / (duration_seconds / 3600),
+                    2
+                )
+            else:
+                average_speed = 0.0
+
+            # حفظ الرحلة
             GPSTrip.objects.create(
                 device=device,
+
                 start_lat=trip_data.get('startLat'),
                 start_lon=trip_data.get('startLon'),
+
                 end_lat=trip_data.get('endLat'),
                 end_lon=trip_data.get('endLon'),
+
                 start_time=s_time,
                 end_time=e_time,
+
                 distance=distance_km,
-                duration=trip_data.get('duration', 0),
+                duration=duration_seconds,
+
+                max_speed=max_speed,
+                average_speed=average_speed,
+
                 trip_signature=signature
             )
-            saved_count += 1
 
+            saved_count += 1
+       
         return Response({
             "status": "success",
             "message": "تمت مزامنة وسحب الرحلات من Traccar بنجاح.",
