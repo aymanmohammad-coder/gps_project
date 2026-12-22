@@ -26,12 +26,411 @@ from django.utils import timezone
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
-
 from .models import VehicleLicense, GPSDevice
 from .serializers import VehicleLicenseSerializer
 
 
 
+
+
+from urllib.parse import urljoin
+
+class LiveGPSLocation_A_API(APIView):
+
+    authentication_classes = [TokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    # -----------------------------------------
+    # Helpers
+    # -----------------------------------------
+
+    @staticmethod
+    def to_float(value, default=None):
+        try:
+            if value is None or value == "":
+                return default
+            return float(value)
+        except (ValueError, TypeError):
+            return default
+
+    @staticmethod
+    def to_bool(value, default=None):
+
+        if isinstance(value, bool):
+            return value
+
+        if value is None:
+            return default
+
+        if isinstance(value, (int, float)):
+            return value != 0
+
+        if isinstance(value, str):
+            value = value.strip().lower()
+
+            if value in ("yes", "true", "1", "on"):
+                return True
+
+            if value in ("no", "false", "0", "off"):
+                return False
+
+        return default
+
+    @staticmethod
+    def get_attribute(attributes, *keys, default=None):
+
+        for key in keys:
+            if key in attributes:
+                return attributes[key]
+
+        return default
+
+    # -----------------------------------------
+    # Main API
+    # -----------------------------------------
+
+    def get(self, request):
+
+        device_id = request.query_params.get("device_id")
+
+        if not device_id:
+            return Response(
+                {"error": "يرجى إرسال device_id"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            device_id = int(device_id)
+        except (ValueError, TypeError):
+            return Response(
+                {"error": "device_id يجب أن يكون رقماً صحيحاً"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        base_url = settings.TRACCAR_SERVER_URL.rstrip("/") + "/"
+
+        devices_url = urljoin(base_url, "api/devices")
+        positions_url = urljoin(base_url, "api/positions")
+
+        auth = (
+            settings.TRACCAR_USER,
+            settings.TRACCAR_PASSWORD
+        )
+
+        headers = {
+            "Accept": "application/json"
+        }
+
+        try:
+
+            # =====================================
+            # 1. DEVICE INFORMATION
+            # =====================================
+
+            device_response = requests.get(
+                devices_url,
+                auth=auth,
+                headers=headers,
+                params={"id": device_id},
+                timeout=10
+            )
+
+            if device_response.status_code != 200:
+                return Response(
+                    {
+                        "error": "فشل جلب بيانات الجهاز",
+                        "traccar_status": device_response.status_code,
+                        "details": device_response.text[:500]
+                    },
+                    status=status.HTTP_502_BAD_GATEWAY
+                )
+
+            devices = device_response.json()
+
+            if not devices:
+                return Response(
+                    {"error": "الجهاز غير موجود"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            device = devices[0]
+
+            # =====================================
+            # 2. GET LATEST POSITION USING positionId
+            # =====================================
+
+            position_id = device.get("positionId")
+
+            position = {}
+
+            if position_id:
+
+                position_response = requests.get(
+                    positions_url,
+                    auth=auth,
+                    headers=headers,
+                    params={"id": position_id},
+                    timeout=5.0
+
+                )
+
+                if position_response.status_code == 200:
+
+                    position_data = position_response.json()
+
+                    if isinstance(position_data, list) and position_data:
+                        position = position_data[0]
+
+            # =====================================
+            # 3. POSITION ATTRIBUTES
+            # =====================================
+
+            attributes = position.get("attributes") or {}
+
+            # =====================================
+            # 4. SPEED CALCULATION
+            # Traccar speed = knots
+            # =====================================
+
+            speed_knots = self.to_float(
+                position.get("speed"), 0.0
+            )
+
+            speed_kph = round(speed_knots * 1.852, 2)
+
+            speed_mph = round(speed_knots * 1.150779, 2)
+
+            # =====================================
+            # 5. SENSOR DATA
+            # =====================================
+
+            ignition = self.get_attribute(
+                attributes, "ignition"
+            )
+
+            door = self.get_attribute(
+                attributes, "door"
+            )
+
+            motion = self.get_attribute(
+                attributes, "motion"
+            )
+
+            fuel = self.get_attribute(
+                attributes, "fuel", "fuelLevel"
+            )
+
+            battery = self.get_attribute(
+                attributes, "battery", "batteryLevel"
+            )
+
+            satellites = self.get_attribute(
+                attributes, "sat", "satellites"
+            )
+
+            hdop = self.get_attribute(
+                attributes, "hdop"
+            )
+
+            odometer = self.get_attribute(
+                attributes, "odometer"
+            )
+
+            device_status = self.get_attribute(
+                attributes, "status"
+            )
+
+            input_status = self.get_attribute(
+                attributes, "input"
+            )
+
+            output_status = self.get_attribute(
+                attributes, "output"
+            )
+
+            alarm = self.get_attribute(
+                attributes, "alarm"
+            )
+
+            # =====================================
+            # 6. LOCATION DATA
+            # =====================================
+
+            latitude = position.get("latitude")
+            longitude = position.get("longitude")
+
+            accuracy = position.get("accuracy")
+            altitude = position.get("altitude")
+            course = position.get("course")
+
+            address = position.get("address")
+
+            geofence_ids = position.get("geofenceIds", [])
+
+            network = position.get("network")
+
+            # =====================================
+            # 7. DEVICE SUMMARY
+            # =====================================
+
+            device_summary = {
+                "id": device.get("id"),
+                "name": device.get("name"),
+                "unique_id": device.get("uniqueId"),
+                "status": device.get("status"),
+                "disabled": device.get("disabled"),
+                "last_update": device.get("lastUpdate"),
+                "position_id": position_id,
+                "group_id": device.get("groupId"),
+                "phone": device.get("phone"),
+                "model": device.get("model"),
+                "contact": device.get("contact"),
+                "category": device.get("category"),
+                "attributes": device.get("attributes", {})
+            }
+
+            # =====================================
+            # 8. SPEED DATA
+            # =====================================
+
+            speed_data = {
+                "raw_speed_knots": speed_knots,
+                "speed_kph": speed_kph,
+                "speed_mph": speed_mph,
+                "unit": "km/h"
+            }
+
+            # =====================================
+            # 9. SENSOR DATA
+            # =====================================
+
+            sensors = {
+                "ignition": {
+                    "raw": ignition,
+                    "value": self.to_bool(ignition)
+                },
+
+                "door": {
+                    "raw": door,
+                    "value": self.to_bool(door)
+                },
+
+                "motion": {
+                    "raw": motion,
+                    "value": self.to_bool(motion)
+                },
+
+                "fuel": fuel,
+                "battery": battery,
+
+                "satellites": satellites,
+                "hdop": hdop,
+
+                "odometer": odometer,
+                "device_status": device_status,
+
+                "input": input_status,
+                "output": output_status,
+
+                "alarm": alarm,
+
+                "all_attributes": attributes
+            }
+
+            # =====================================
+            # 10. LOCATION INFORMATION
+            # =====================================
+
+            location = {
+                "latitude": latitude,
+                "longitude": longitude,
+                "altitude": altitude,
+                "accuracy": accuracy,
+                "course": course,
+                "address": address,
+                "geofence_ids": geofence_ids
+            }
+
+            # =====================================
+            # 11. TIME INFORMATION
+            # =====================================
+
+            time_data = {
+                "server_time": position.get("serverTime"),
+                "device_time": position.get("deviceTime"),
+                "fix_time": position.get("fixTime"),
+                "last_device_update": device.get("lastUpdate")
+            }
+
+            # =====================================
+            # 12. COMPLETE RESPONSE
+            # =====================================
+
+            response_data = {
+
+                "success": True,
+
+                "device_summary": device_summary,
+
+                "speed": speed_data,
+
+                "sensors": sensors,
+
+                "location": location,
+
+                "time": time_data,
+
+                "connection": {
+                    "protocol": position.get("protocol"),
+                    "network": network,
+                    "device_online": device.get("status") == "online",
+                    "valid": position.get("valid"),
+                    "outdated": position.get("outdated")
+                },
+
+                "event": {
+                    "event": attributes.get("event"),
+                    "alarm": alarm
+                },
+
+                # جميع بيانات الموقع الأصلية
+                "raw_position": position,
+
+                # جميع بيانات الجهاز الأصلية
+                "raw_device": device
+            }
+
+            return Response(
+                response_data,
+                status=status.HTTP_200_OK
+            )
+
+        except requests.exceptions.Timeout:
+
+            return Response(
+                {"error": "انتهت مهلة الاتصال بخادم Traccar"},
+                status=status.HTTP_504_GATEWAY_TIMEOUT
+            )
+
+        except requests.exceptions.RequestException as e:
+
+            return Response(
+                {
+                    "error": "تعذر الاتصال بخادم Traccar",
+                    "details": str(e)
+                },
+                status=status.HTTP_502_BAD_GATEWAY
+            )
+
+        except (ValueError, TypeError) as e:
+
+            return Response(
+                {
+                    "error": "خطأ في معالجة بيانات Traccar",
+                    "details": str(e)
+                },
+                status=status.HTTP_502_BAD_GATEWAY
+            )
 
 class LiveGPSLocationAPI(APIView):
     """

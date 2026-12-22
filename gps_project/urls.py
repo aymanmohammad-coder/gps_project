@@ -7,7 +7,7 @@ from gps_api.views import UserProfileAPI,RegisterAPI, LoginAPI, LogoutAPI,Verify
 from gps_api.views import  traccar_webhook ,GPSAlarmLogListView,GPSAlarmLogDeviceListView,ChangeDevicePinAPIView
 from gps_api.views import SyncTraccarTripsView, GPSTripListView,get_full_battery_status,get_device_battery_status,safe_engine_stop
 from gps_api.views_sms import DeviceCallAlertsAPI,AccControlAPI,DeviceAllSettingsAPI,EngineControlSMSAPI,ToggleMicView,SetSosNumbersView,GetSosNumbersView
-from gps_api.views import GPSDeviceDetailAPIView,DeleteGPSAlarmLogAPIView,ClearDeviceAlarmLogsView,get_device_odometer,reset_device_odometer
+from gps_api.views import LiveGPSLocation_A_API,GPSDeviceDetailAPIView,DeleteGPSAlarmLogAPIView,ClearDeviceAlarmLogsView,get_device_odometer,reset_device_odometer
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/auth/register/', RegisterAPI.as_view(), name='auth_register'),
@@ -21,6 +21,8 @@ urlpatterns = [
     path('api/user/language/', UpdateUserLanguageAPI.as_view(), name='update-user-language'),
     # مسار الـ API الجديد الخاص بك
     path('api/gps/live/', LiveGPSLocationAPI.as_view(), name='live-gps-location'),
+    path('api/gps/live-a/', LiveGPSLocation_A_API.as_view(), name='live-gps-location'),
+
     path('api/gps/add/', AddGPSDeviceAPI.as_view(), name='add_gps_device'),
      path('api/gps/devices/<int:pk>/', GPSDeviceDetailAPIView.as_view(), name='device-detail'),
     path('api/gps/my-devices/', GetMyDevicesAPI.as_view(), name='get-my-devices'),
@@ -95,4 +97,5 @@ urlpatterns = [
 
 
 #   869706066596387 
-#   864731080849339   Istartek_VT200_L
+#   0992279487
+#      Istartek_VT200_L
