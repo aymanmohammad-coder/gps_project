@@ -51,7 +51,7 @@ from .models import GPSDevice, SpeedSettings, VibrationSettings, GeofenceSetting
 
 class DeviceAllSettingsAPI(APIView):
     """
-    API موحد لإدارة الجداول الثلاثة + إرسال أوامر SMS الفعلية للجهازين (Coban / iStartek)
+    API موحد لإدارة الجداول الثلاثة (السرعة، الاهتزاز، السياج الجغرافي بما فيه المضلع الحر) + إرسال أوامر SMS الفعلية للجهازين
     """
     authentication_classes = [TokenAuthentication]
     permission_classes = [IsAuthenticated]
@@ -62,7 +62,7 @@ class DeviceAllSettingsAPI(APIView):
         except GPSDevice.DoesNotExist:
             return None
 
-    # 1. جلب الإعدادات (GET) - كما هو تماماً
+    # 1. جلب الإعدادات (GET)
     def get(self, request):
         device_id = request.query_params.get('device_id')
         if not device_id:
@@ -81,7 +81,7 @@ class DeviceAllSettingsAPI(APIView):
             "device_name": device.name,
             "device_model": device.model,
             "acc_settings": {
-                "is_active": device.acc_alert_active  # <-- حالة تنبيه المحرك ACC
+                "is_active": device.acc_alert_active
             },
             "speed_settings": {
                 "max_speed": speed.max_speed if speed else 120.0,
@@ -91,7 +91,7 @@ class DeviceAllSettingsAPI(APIView):
                 "max_vibration": vibration.max_vibration if vibration else 5,
                 "is_active": vibration.is_active if vibration else False
             },
-            "geofence_settings": { 
+            "geofence_settings": {
                 "geofence_type": geofence_setting.geofence_type if geofence_setting else "circle",
                 "geofence_active": geofence_setting.is_active if geofence_setting else False,
                 "center_latitude": geofence_setting.center_latitude if geofence_setting else None,
@@ -100,7 +100,11 @@ class DeviceAllSettingsAPI(APIView):
                 "ne_latitude": geofence_setting.ne_latitude if geofence_setting else None,
                 "ne_longitude": geofence_setting.ne_longitude if geofence_setting else None,
                 "sw_latitude": geofence_setting.sw_latitude if geofence_setting else None,
-                "sw_longitude": geofence_setting.sw_longitude if geofence_setting else None
+                "sw_longitude": geofence_setting.sw_longitude if geofence_setting else None,
+                "geometry": {
+                    "type": "Polygon",
+                    "coordinates": geofence_setting.polygon_coordinates
+                } if (geofence_setting and geofence_setting.polygon_coordinates) else None,
             }
         }, status=status.HTTP_200_OK)
 
@@ -118,7 +122,7 @@ class DeviceAllSettingsAPI(APIView):
         max_vibration = request.data.get('max_vibration')
         speed_active = str(request.data.get('speed_active', True)).lower() in ['true', '1']
         vibration_active = str(request.data.get('vibration_active', True)).lower() in ['true', '1']
-        
+
         geofence_type = request.data.get('geofence_type')
         max_geofence_radius = request.data.get('max_geofence_radius')
         center_lat = request.data.get('center_latitude')
@@ -129,13 +133,20 @@ class DeviceAllSettingsAPI(APIView):
         sw_lng = request.data.get('sw_longitude')
         geofence_active = str(request.data.get('geofence_active', True)).lower() in ['true', '1']
 
+        # استخراج إحداثيات المضلع الحر (GeoJSON Polygon)
+        geometry = request.data.get('geometry')
+        polygon_coords = None
+        if isinstance(geometry, dict) and geometry.get('type') == 'Polygon':
+            polygon_coords = geometry.get('coordinates')
+
         sms_logs = []
+
         # أ) تحديث تنبيه المحرك (ACC) وإرسال أمر SMS للجهاز فقط إذا تم إرسال الحقل في الطلب
         if 'acc_active' in request.data:
             acc_active = str(request.data.get('acc_active')).lower() in ['true', '1']
             device.acc_alert_active = acc_active
             device.save(update_fields=['acc_alert_active'])
-            
+
             if acc_active:
                 ok, res, _ = dispatch_device_command(device, "acc_on")
             else:
@@ -143,7 +154,7 @@ class DeviceAllSettingsAPI(APIView):
             sms_logs.append({"setting": "acc", "active": acc_active, "success": ok, "detail": res})
             time.sleep(1.2)
 
-        # أ) تحديث السرعة وإرسال أمر SMS للجهاز
+        # ب) تحديث السرعة وإرسال أمر SMS للجهاز
         if max_speed is not None:
             speed_val = int(float(max_speed))
             SpeedSettings.objects.update_or_create(
@@ -157,8 +168,7 @@ class DeviceAllSettingsAPI(APIView):
             sms_logs.append({"setting": "speed", "active": speed_active, "success": ok, "detail": res})
             time.sleep(1.2)
 
-        # ب) تحديث الاهتزاز وإرسال أمر SMS للجهاز
-                # ج) تحديث الاهتزاز الفوري (131) + إنذار السحب (132)
+        # ج) تحديث الاهتزاز الفوري (131) + إنذار السحب (132)
         if max_vibration is not None or 'vibration_active' in request.data:
             vib_obj = VibrationSettings.objects.filter(device=device).first()
             vib_val = int(float(max_vibration)) if max_vibration is not None else int(vib_obj.max_vibration if vib_obj else 5)
@@ -168,21 +178,19 @@ class DeviceAllSettingsAPI(APIView):
                 defaults={'max_vibration': vib_val, 'is_active': vibration_active}
             )
 
-            # 1. حساس الاهتزاز الفوري
             shock_cmd = "shock_on" if vibration_active else "shock_off"
             ok, res, _ = dispatch_device_command(device, shock_cmd)
             sms_logs.append({"setting": "vibration", "active": vibration_active, "success": ok, "detail": res})
             time.sleep(1.2)
 
-            # 2. إنذار السحب (خاص بجهاز Istartek_VT200_L)
             if device.model == "Istartek_VT200_L":
                 tow_cmd = "tow_on" if vibration_active else "tow_off"
                 ok_tow, res_tow, _ = dispatch_device_command(device, tow_cmd)
                 sms_logs.append({"setting": "tow_alarm", "active": vibration_active, "success": ok_tow, "detail": res_tow})
                 time.sleep(1.2)
 
-        ## ج) تحديث النطاق الجغرافي وإرسال أمر SMS للجهاز
-        if any([geofence_type, max_geofence_radius, center_lat, center_lng, ne_lat, sw_lat]) or 'geofence_active' in request.data:
+        # د) تحديث النطاق الجغرافي (دائرة / مستطيل / مضلع حر) وإرسال أمر SMS عند الحاجة
+        if any([geofence_type, max_geofence_radius, center_lat, center_lng, ne_lat, sw_lat, polygon_coords]) or 'geofence_active' in request.data:
             geofence_defaults = {'is_active': geofence_active}
             if geofence_type is not None:        geofence_defaults['geofence_type'] = geofence_type
             if max_geofence_radius is not None:  geofence_defaults['max_radius'] = max_geofence_radius
@@ -192,6 +200,7 @@ class DeviceAllSettingsAPI(APIView):
             if ne_lng is not None:               geofence_defaults['ne_longitude'] = ne_lng
             if sw_lat is not None:               geofence_defaults['sw_latitude'] = sw_lat
             if sw_lng is not None:               geofence_defaults['sw_longitude'] = sw_lng
+            if polygon_coords is not None:       geofence_defaults['polygon_coordinates'] = polygon_coords
 
             geo_obj, _ = GeofenceSettings.objects.update_or_create(
                 device=device,
@@ -199,28 +208,27 @@ class DeviceAllSettingsAPI(APIView):
             )
 
             if geofence_active:
-                radius_val = int(float(geo_obj.max_radius or 200))
-                if device.model == "Istartek_VT200_L" and geo_obj.center_latitude and geo_obj.center_longitude:
-                    ok, res, _ = dispatch_device_command(
-                        device, "geofence_on",
-                        radius=radius_val,
-                        lat=geo_obj.center_latitude,
-                        lon=geo_obj.center_longitude
-                    )
-                else:
-                    ok, res, _ = dispatch_device_command(device, "geofence_on", radius=radius_val)
+                # إرسال SMS للجهاز فقط في حال الدائرة أو المستطيل (لأن المضلعات الحرة تُفحص في السيرفر)
+                if geo_obj.geofence_type != "freehand_polygon":
+                    radius_val = int(float(geo_obj.max_radius or 200))
+                    if device.model == "Istartek_VT200_L" and geo_obj.center_latitude and geo_obj.center_longitude:
+                        ok, res, _ = dispatch_device_command(
+                            device, "geofence_on",
+                            radius=radius_val,
+                            lat=geo_obj.center_latitude,
+                            lon=geo_obj.center_longitude
+                        )
+                    else:
+                        ok, res, _ = dispatch_device_command(device, "geofence_on", radius=radius_val)
+                    sms_logs.append({"setting": "geofence", "active": geofence_active, "success": ok, "detail": res})
             else:
                 ok, res, _ = dispatch_device_command(device, "geofence_off")
-            sms_logs.append({"setting": "geofence", "active": geofence_active, "success": ok, "detail": res})
+                sms_logs.append({"setting": "geofence", "active": geofence_active, "success": ok, "detail": res})
 
-        # د) في حال جهاز iStartek وتم تفعيل أي من التنبيهات الثلاثة، نؤكد تفعيل الاتصال الهاتفي بأرقام الطوارئ
-                # د) في حال جهاز iStartek وتم تفعيل أي من التنبيهات الثلاثة، نؤكد تفعيل الاتصال لأرقام الطوارئ المسجلة
+        # هـ) في حال جهاز iStartek وتم تفعيل أي من التنبيهات، نؤكد تفعيل الاتصال لأرقام الطوارئ المسجلة
         if device.model == "Istartek_VT200_L" and any([speed_active, vibration_active, geofence_active]):
-            dispatch_device_command(device, "enable_events_gprs")
-            time.sleep(1.2)
             emergency_obj = EmergencyNumbers.objects.filter(device=device).first()
             if emergency_obj:
-                # جمع الأرقام المسجلة مع الحفاظ على ترتيبها (1، 2، 3)
                 saved_nums = [emergency_obj.sos_number_1, emergency_obj.sos_number_2, emergency_obj.sos_number_3]
                 for idx, num in enumerate(saved_nums, start=1):
                     if num:
@@ -228,6 +236,7 @@ class DeviceAllSettingsAPI(APIView):
                         cmd_key = f"enable_call_alerts_{idx}"
                         ok_call, res_call, _ = dispatch_device_command(device, cmd_key)
                         sms_logs.append({"setting": f"istartek_call_alert_{idx}", "success": ok_call, "detail": res_call})
+
         return Response({
             "success": True,
             "message": "تم حفظ الإعدادات وإرسال أوامر التفعيل للجهاز بنجاح.",
@@ -235,7 +244,6 @@ class DeviceAllSettingsAPI(APIView):
             "device_model": device.model,
             "sms_execution_logs": sms_logs
         }, status=status.HTTP_200_OK)
-
 
 import time
 

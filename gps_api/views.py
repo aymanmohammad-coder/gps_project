@@ -1561,6 +1561,44 @@ class UpdateUserLanguageAPI(APIView):
         }, status=status.HTTP_200_OK)
 
 
+def calculate_distance_meters(lat1, lon1, lat2, lon2):
+    """حساب المسافة بالمتر بين نقطتين جغرافيتين (Haversine Formula)"""
+    R = 6371000  # نصف قطر الأرض بالمتر
+    phi1, phi2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlambda = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(phi1) * math.cos(phi2) * math.sin(dlambda / 2) ** 2
+    return 2 * R * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+
+
+def is_point_in_geojson_polygon(lat, lon, coordinates):
+    """
+    فحص ما إذا كانت النقطة (lat, lon) تقع داخل المضلع المرسوم بصيغة GeoJSON
+    ملاحظة: GeoJSON يخزن النقاط بصيغة [longitude, latitude]
+    """
+    if not coordinates or not isinstance(coordinates, list) or len(coordinates) == 0:
+        return True  # في حال عدم وجود إحداثيات صالحة نعتبرها داخل النطاق لتجنب الإنذارات الكاذبة
+
+    ring = coordinates[0]  # الحلقة الخارجية للمضلع
+    if len(ring) < 3:
+        return True
+
+    inside = False
+    j = len(ring) - 1
+    for i in range(len(ring)):
+        xi, yi = float(ring[i][0]), float(ring[i][1])  # xi = lon, yi = lat
+        xj, yj = float(ring[j][0]), float(ring[j][1])
+
+        intersect = ((yi > lat) != (yj > lat)) and (
+            lon < (xj - xi) * (lat - yi) / ((yj - yi) or 1e-12) + xi
+        )
+        if intersect:
+            inside = not inside
+        j = i
+
+    return inside
+
+
 @csrf_exempt
 def traccar_webhook(request):
     if request.method == 'GET':
@@ -1695,7 +1733,7 @@ def traccar_webhook(request):
                     "tr": f"📳 Titreşim Uyarısı! ({device.name}) aracında titreşim veya müdahale algılandı."
                 }
 
-            # 📍 [5] فحص السياج الجغرافي (الخروج 25 / الدخول 24)
+            # 📍 [5] فحص السياج الجغرافي (دائرة، مستطيل، أو مضلع حر)
             elif geofence_setting and geofence_setting.is_active:
                 is_exit = (
                     event_type == "geofenceExit" or
@@ -1709,19 +1747,42 @@ def traccar_webhook(request):
                 )
 
                 if not (is_exit or is_enter) and lat is not None and lon is not None:
-                    if (
-                        geofence_setting.center_latitude is not None and
-                        geofence_setting.center_longitude is not None and
-                        geofence_setting.max_radius is not None
-                    ):
-                        distance = calculate_distance_meters(
-                            float(lat),
-                            float(lon),
-                            float(geofence_setting.center_latitude),
-                            float(geofence_setting.center_longitude)
-                        )
-                        if distance > float(geofence_setting.max_radius):
-                            is_exit = True
+                    lat_f, lon_f = float(lat), float(lon)
+
+                    # 1. فحص المضلع الحر (freehand_polygon)
+                    if geofence_setting.geofence_type == "freehand_polygon":
+                        if geofence_setting.polygon_coordinates:
+                            if not is_point_in_geojson_polygon(lat_f, lon_f, geofence_setting.polygon_coordinates):
+                                is_exit = True
+
+                    # 2. فحص المستطيل (polygon / rectangle)
+                    elif geofence_setting.geofence_type in ["polygon", "rectangle"]:
+                        if all([
+                            geofence_setting.ne_latitude is not None,
+                            geofence_setting.ne_longitude is not None,
+                            geofence_setting.sw_latitude is not None,
+                            geofence_setting.sw_longitude is not None
+                        ]):
+                            in_lat = float(geofence_setting.sw_latitude) <= lat_f <= float(geofence_setting.ne_latitude)
+                            in_lon = float(geofence_setting.sw_longitude) <= lon_f <= float(geofence_setting.ne_longitude)
+                            if not (in_lat and in_lon):
+                                is_exit = True
+
+                    # 3. فحص الدائرة (circle)
+                    elif geofence_setting.geofence_type == "circle":
+                        if (
+                            geofence_setting.center_latitude is not None and
+                            geofence_setting.center_longitude is not None and
+                            geofence_setting.max_radius is not None
+                        ):
+                            distance = calculate_distance_meters(
+                                lat_f,
+                                lon_f,
+                                float(geofence_setting.center_latitude),
+                                float(geofence_setting.center_longitude)
+                            )
+                            if distance > float(geofence_setting.max_radius):
+                                is_exit = True
 
                 if is_exit:
                     is_alarm = True

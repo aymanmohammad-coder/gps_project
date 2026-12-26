@@ -118,37 +118,37 @@ class VibrationSettings(models.Model):
         return f"اهتزاز: {self.device.name} (مستوى {self.max_vibration})"
 
 # 3. جدول إعدادات السياج والنطاق الجغرافي
-from django.db import models
-
 class GeofenceSettings(models.Model):
-    # نحدد الخيارات المتاحة لنوع النطاق
     GEOFENCE_TYPES = [
         ('circle', 'Circle'),
-        ('polygon', 'Rectangle'), # أو rectangle
+        ('polygon', 'Rectangle'),
+        ('freehand_polygon', 'Freehand Polygon'),
     ]
 
-    device = models.OneToOneField(GPSDevice, on_delete=models.CASCADE, related_name='geofence_settings') # أو ForeignKey حسب منطق مشروعك
+    device = models.OneToOneField(GPSDevice, on_delete=models.CASCADE, related_name='geofence_settings')
     is_active = models.BooleanField(default=True)
     
-    # 1. تحديد نوع النطاق
-    geofence_type = models.CharField(max_length=10, choices=GEOFENCE_TYPES, default='circle')
+    # 1. نوع النطاق
+    geofence_type = models.CharField(max_length=20, choices=GEOFENCE_TYPES, default='circle')
     
-    # 2. إحداثيات الدائرة (المركز والقطر)
+    # 2. إحداثيات الدائرة
     center_latitude = models.FloatField(null=True, blank=True)
     center_longitude = models.FloatField(null=True, blank=True)
-    max_radius = models.FloatField(null=True, blank=True) # القطر الحالي
+    max_radius = models.FloatField(null=True, blank=True)
     
-    # 3. إحداثيات المستطيل (نقطتان تشكلان الزوايا المتقاطعة للمستطيل)
-    # الزاوية الشمالية الشرقية (North-East)
+    # 3. إحداثيات المستطيل
     ne_latitude = models.FloatField(null=True, blank=True)
     ne_longitude = models.FloatField(null=True, blank=True)
-    # الزاوية الجنوبية الغربية (South-West)
     sw_latitude = models.FloatField(null=True, blank=True)
     sw_longitude = models.FloatField(null=True, blank=True)
-    is_active = models.BooleanField(default=True)
+    
+    # 4. إحداثيات المضلع الحر
+    polygon_coordinates = models.JSONField(null=True, blank=True)
+    
     updated_at = models.DateTimeField(auto_now=True)
-   
 
+    def __str__(self):
+        return f"Geofence ({self.geofence_type}) - {self.device.name}"
 
 
 class EmergencyNumbers(models.Model):
