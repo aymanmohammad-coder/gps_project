@@ -216,6 +216,8 @@ class DeviceAllSettingsAPI(APIView):
         # د) في حال جهاز iStartek وتم تفعيل أي من التنبيهات الثلاثة، نؤكد تفعيل الاتصال الهاتفي بأرقام الطوارئ
                 # د) في حال جهاز iStartek وتم تفعيل أي من التنبيهات الثلاثة، نؤكد تفعيل الاتصال لأرقام الطوارئ المسجلة
         if device.model == "Istartek_VT200_L" and any([speed_active, vibration_active, geofence_active]):
+            dispatch_device_command(device, "enable_events_gprs")
+            time.sleep(1.2)
             emergency_obj = EmergencyNumbers.objects.filter(device=device).first()
             if emergency_obj:
                 # جمع الأرقام المسجلة مع الحفاظ على ترتيبها (1، 2، 3)

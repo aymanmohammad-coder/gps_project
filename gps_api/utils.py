@@ -61,6 +61,7 @@ DEVICE_SMS_COMMANDS = {
         # تفعيل إرسال حزم البيانات للسيرفر (GPRS) عند تشغيل (26) وإطفاء (27) المحرك
         "acc_on": "0000,202,1,26,27",
         "acc_off": "0000,202,0,26,27",
+        "enable_events_gprs": "0000,202,1,1,5,22,25,26,27,34,35",
         # --- أوامرك السابقة ---
         "stop": "0000,900,1,1",
         "resume": "0000,900,1,0",
@@ -71,7 +72,6 @@ DEVICE_SMS_COMMANDS = {
         "shock_off": "0000,131,0",
         "tow_on": "0000,132,10",        # إنذار السحب بعد 10 ثوانٍ من الحركة المتواصلة (حدث 35)
         "tow_off": "0000,132,0",
-
       
         "speed_on": "0000,123,{speed}",
         "speed_off": "0000,123,0",
@@ -83,9 +83,11 @@ DEVICE_SMS_COMMANDS = {
         "disable_call_alerts_2": "0000,206,2,0",
         "disable_call_alerts_3": "0000,206,3,0",
 
-        "enable_call_alerts_1": "0000,206,1,1,1,22,25,35", # "enable_call_alerts_1": "0000,206,1,1,0,22,25,35",
-        "enable_call_alerts_2": "0000,206,2,1,1,22,25,35", # "enable_call_alerts_2": "0000,206,2,1,0,22,25,35",
-        "enable_call_alerts_3": "0000,206,3,1,1,22,25,35", # "enable_call_alerts_3": "0000,206,3,1,0,22,25,35",
+        "enable_call_alerts_1": "0000,206,1,1,1,22,25,34,35",
+        "enable_call_alerts_2": "0000,206,2,1,1,22,25,34,35",
+        "enable_call_alerts_3": "0000,206,3,1,1,22,25,34,35",
+
+       
         "disable_call_alerts_1": "0000,206,1,0",
         "disable_call_alerts_2": "0000,206,2,0",
         "disable_call_alerts_3": "0000,206,3,0",
