@@ -167,3 +167,59 @@ def dispatch_device_command(device, command_key, **kwargs):
     else:
         return False, result, 502
 
+
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+def sync_live_odometer(device, latest_position_raw):
+    """
+    تعكس السرعة والمسافة اللحظية القادمة من Traccar مباشرة على إحصائيات الرحلة الحالية
+    """
+    if not latest_position_raw:
+        return None
+
+    odometer, _ = DeviceOdometer.objects.get_or_create(device=device)
+    attributes = latest_position_raw.get("attributes", {})
+    
+    # 1. استخراج السرعة الحالية بالكم/ساعة
+    speed_kph = round(float(latest_position_raw.get("speed", 0)) * 1.852, 1)
+    
+    # 2. استخراج المسافة التراكمية بالمتر من Traccar (totalDistance)
+    traccar_total_m = attributes.get("totalDistance")
+    fix_time_str = latest_position_raw.get("fixTime")
+    fix_time = parse_datetime(fix_time_str) if fix_time_str else timezone.now()
+
+    updated = False
+
+    # تحديث أقصى سرعة للرحلة الحالية (تجاهل القراءات الشاذة فوق 260 كم/س)
+    if 0 < speed_kph <= 260 and speed_kph > odometer.current_max_speed:
+        odometer.current_max_speed = speed_kph
+        updated = True
+
+    # حساب المسافة المقطوعة منذ آخر نقطة وصلت
+    if traccar_total_m is not None:
+        traccar_total_m = float(traccar_total_m)
+        if odometer.last_traccar_total_distance is not None:
+            delta_m = traccar_total_m - odometer.last_traccar_total_distance
+            # نتأكد أن الفرق منطقي (أكبر من 5 متر وأقل من 50 كم في التحديث الواحد)
+            if 5 <= delta_m <= 50000:
+                odometer.current_distance = round(odometer.current_distance + (delta_m / 1000.0), 3)
+                updated = True
+        odometer.last_traccar_total_distance = traccar_total_m
+        updated = True
+
+    # حساب المدة الزمنية أثناء الحركة لحساب متوسط السرعة بدقة
+    if odometer.last_position_time and fix_time and fix_time > odometer.last_position_time:
+        delta_sec = int((fix_time - odometer.last_position_time).total_seconds())
+        if 0 < delta_sec <= 300 and speed_kph > 2.0:  # تحسب المدة فقط عندما تكون السيارة تتحرك
+            odometer.current_duration += delta_sec
+            updated = True
+
+    if fix_time and (not odometer.last_position_time or fix_time > odometer.last_position_time):
+        odometer.last_position_time = fix_time
+        updated = True
+
+    if updated:
+        odometer.save()
+
+    return odometer

@@ -431,8 +431,134 @@ class LiveGPSLocation_A_API(APIView):
                 },
                 status=status.HTTP_502_BAD_GATEWAY
             )
+import requests
+from django.conf import settings
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework.authentication import TokenAuthentication
+from rest_framework.permissions import IsAuthenticated
+from rest_framework import status
+
+from .models import GPSDevice, DeviceOdometer
+from .utils import sync_live_odometer
+
 
 class LiveGPSLocationAPI(APIView):
+    """
+    API مطور لجلب كافة ميزات وبيانات جهاز الـ GPS من نظام Traccar بالكامل
+    مع استخراج متقدم لحالة الحساسات والتنبيهات وعكس السرعة والمسافة لحظياً على العدادات
+    """
+    authentication_classes = [TokenAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        device_id = request.query_params.get('device_id')
+        
+        if not device_id:
+            return Response(
+                {"error": "يرجى تزويدنا بـ device_id الخاص بالجهاز"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        
+        positions_url = f"{settings.TRACCAR_SERVER_URL}api/positions"
+        devices_url = f"{settings.TRACCAR_SERVER_URL}api/devices"
+        auth_credentials = (settings.TRACCAR_USER, settings.TRACCAR_PASSWORD)
+        
+        try:
+            # 1. جلب بيانات الجهاز الأساسية من Traccar
+            dev_response = requests.get(devices_url, auth=auth_credentials, params={'id': device_id}, timeout=5.0)
+            
+            if dev_response.status_code != 200:
+                return Response({
+                    "error": "فشل جلب بيانات الجهاز من خادم Traccar",
+                    "status_code": dev_response.status_code
+                }, status=status.HTTP_502_BAD_GATEWAY)
+                
+            dev_json = dev_response.json()
+            if not dev_json:
+                return Response(
+                    {"message": "لم يتم العثور على جهاز بهذا المعرف الداخلي (ID)"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+                
+            device_info = dev_json[0] if isinstance(dev_json, list) else dev_json
+            
+            # 2. طلب آخر موقع مسجل للجهاز لجلب الحساسات
+            params = {'deviceId': device_id}
+            pos_response = requests.get(positions_url, auth=auth_credentials, params=params, timeout=5.0)
+            
+            positions_data = []
+            if pos_response.status_code == 200:
+                positions_data = pos_response.json()
+            
+            latest_position_raw = positions_data[-1] if positions_data else {}
+            
+            # 3. تحديث وعكس السرعة والمسافة اللحظية على عداد الرحلة في قاعدة البيانات
+            local_device = GPSDevice.objects.filter(traccar_id=device_id).first()
+            odometer_stats = {}
+            if local_device:
+                if latest_position_raw:
+                    odometer = sync_live_odometer(local_device, latest_position_raw)
+                else:
+                    odometer, _ = DeviceOdometer.objects.get_or_create(device=local_device)
+                
+                if odometer:
+                    odometer_stats = odometer.get_all_stats()
+
+            # 4. استخراج الحساسات المتقدمة من حقل attributes
+            attributes = latest_position_raw.get("attributes", {})
+            
+            raw_ignition = attributes.get("ignition", False)
+            external_power = attributes.get("power", 0.0)
+            speed_kph = round(latest_position_raw.get("speed", 0) * 1.852, 2) if latest_position_raw else 0
+            
+            # منطق ذكي لحالة المحرك (يدعم سلك ACC أو ارتفاع جهد الدينامو أو الحركة)
+            engine_ignition = raw_ignition or (external_power > 13.3) or (speed_kph > 5.0)
+            
+            door_status = attributes.get("door", False)
+            fuel_level = attributes.get("fuel", 0.0)
+            active_alarm = attributes.get("alarm", None)
+            motion_status = attributes.get("motion", False)
+            
+            # 5. بناء الاستجابة الكاملة متضمنة الإحصائيات اللحظية والكلية والنهائية
+            full_features_response = {
+                "device_summary": {
+                    "id": device_info.get("id"),
+                    "name": device_info.get("name"),
+                    "unique_id_imei": device_info.get("uniqueId"),
+                    "status": device_info.get("status"),
+                    "last_update": device_info.get("lastUpdate"),
+                    "model": device_info.get("model"),
+                    "phone_number": device_info.get("phone"),
+                    "category": device_info.get("category"),
+                },
+                "live_sensors": {
+                    "is_engine_on": engine_ignition,
+                    "is_door_open": door_status,
+                    "fuel_level_liters": fuel_level,
+                    "current_speed_kph": speed_kph,
+                    "is_moving": motion_status,
+                    "active_alarm": active_alarm,
+                    "has_alarm": True if active_alarm else False
+                },
+                "odometer_stats": odometer_stats,  # <-- تحتوي على: current_trip, total_stats, final_lifetime_stats, vehicle_odometer
+                "location": {
+                    "latitude": latest_position_raw.get("latitude"),
+                    "longitude": latest_position_raw.get("longitude"),
+                    "altitude": latest_position_raw.get("altitude"),
+                },
+                "gps_raw_data": latest_position_raw, 
+            }
+            
+            return Response(full_features_response, status=status.HTTP_200_OK)
+                
+        except requests.exceptions.RequestException as e:
+            return Response(
+                {"error": f"تعذر الاتصال بخادم Traccar الخارجي: {str(e)}"},
+                status=status.HTTP_504_GATEWAY_TIMEOUT
+            )
+
+class LiveGPSLocationAPI_30_12_2026(APIView):
     """
     API مطور لجلب كافة ميزات وبيانات جهاز الـ GPS من نظام Traccar بالكامل
     مع استخراج متقدم لحالة الحساسات والتنبيهات
@@ -514,7 +640,7 @@ class LiveGPSLocationAPI(APIView):
                 },
                 "gps_raw_data": latest_position_raw, 
             }
-            
+
             return Response(full_features_response, status=status.HTTP_200_OK)
                 
         except requests.exceptions.RequestException as e:
@@ -3033,3 +3159,117 @@ class GetInstallationOdometerAPIView(APIView):
             "installation_odometer": str(device.installation_odometer),
             "installation_date": device.odometer_installation_date
         }, status=status.HTTP_200_OK)
+
+from django.shortcuts import get_object_or_404
+from django.db import transaction
+from django.utils import timezone
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated
+from rest_framework import status
+
+class DeviceOdometerControlAPI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        """جلب إحصائيات الرحلة الحالية + الكلية + النهائية + عداد السيارة"""
+        device = get_object_or_404(GPSDevice, pk=pk, user=request.user)
+        odometer, _ = DeviceOdometer.objects.get_or_create(device=device)
+        return Response(odometer.get_all_stats(), status=status.HTTP_200_OK)
+
+    @transaction.atomic
+    def post(self, request, pk):
+        """
+        تصفير العدادات مع الحفظ في سجل OdometerResetLog:
+        - reset_type = 'current' : تصفير الحالية -> إضافتها للكلية
+        - reset_type = 'total'   : تصفير الكلية   -> إضافتها للنهائية (الدائمة)
+        """
+        device = get_object_or_404(GPSDevice, pk=pk, user=request.user)
+        odometer, _ = DeviceOdometer.objects.get_or_create(device=device)
+        reset_type = str(request.data.get("reset_type", "")).strip().lower()
+
+        # ---------------------------------------------------------
+        # 1. تصفير الرحلة الحالية -> ترحيلها إلى الإحصائيات الكلية
+        # ---------------------------------------------------------
+        if reset_type == "current":
+            curr_dist = round(odometer.current_distance, 2)
+            curr_dur = odometer.current_duration
+            curr_max = round(odometer.current_max_speed, 1)
+            curr_avg = round((curr_dist / (curr_dur / 3600)), 1) if curr_dur > 0 else 0.0
+
+            if curr_dist == 0 and curr_max == 0:
+                return Response({"error": "عداد الرحلة الحالية مصفّر بالفعل"}, status=status.HTTP_400_BAD_REQUEST)
+
+            # حفظ لقطة في سجل التصفير OdometerResetLog
+            OdometerResetLog.objects.create(
+                device=device,
+                reset_type='current',
+                archived_distance=curr_dist,
+                archived_duration=curr_dur,
+                archived_avg_speed=curr_avg,
+                archived_max_speed=curr_max,
+            )
+
+            # إضافة القيم إلى الكلية
+            odometer.archived_distance = round(odometer.archived_distance + curr_dist, 2)
+            odometer.archived_duration += curr_dur
+            odometer.max_speed_record = max(odometer.max_speed_record, curr_max)
+
+            # تصفير الحالية
+            odometer.current_distance = 0.0
+            odometer.current_duration = 0
+            odometer.current_max_speed = 0.0
+            odometer.last_reset_at = timezone.now()
+            odometer.save()
+
+            return Response({
+                "success": True,
+                "message": "تم تصفير عداد الرحلة الحالية وإضافته للإحصائيات الكلية",
+                "stats": odometer.get_all_stats()
+            }, status=status.HTTP_200_OK)
+
+        # ---------------------------------------------------------
+        # 2. تصفير الإحصائيات الكلية -> ترحيلها إلى الإحصائيات النهائية
+        # ---------------------------------------------------------
+        elif reset_type == "total":
+            # نضمّ الحالية غير المصفرة إلى الكلية أولاً حتى لا يضيع أي كيلومتر
+            tot_dist = round(odometer.archived_distance + odometer.current_distance, 2)
+            tot_dur = odometer.archived_duration + odometer.current_duration
+            tot_max = round(max(odometer.max_speed_record, odometer.current_max_speed), 1)
+            tot_avg = round((tot_dist / (tot_dur / 3600)), 1) if tot_dur > 0 else 0.0
+
+            if tot_dist == 0 and tot_max == 0:
+                return Response({"error": "الإحصائيات الكلية مصفّرة بالفعل"}, status=status.HTTP_400_BAD_REQUEST)
+
+            # حفظ لقطة في سجل التصفير OdometerResetLog
+            OdometerResetLog.objects.create(
+                device=device,
+                reset_type='total',
+                archived_distance=tot_dist,
+                archived_duration=tot_dur,
+                archived_avg_speed=tot_avg,
+                archived_max_speed=tot_max,
+            )
+
+            # ترحيل الكلية إلى الإحصائيات النهائية الدائمة (غير قابلة للتصفير)
+            odometer.lifetime_distance = round(odometer.lifetime_distance + tot_dist, 2)
+            odometer.lifetime_duration += tot_dur
+            odometer.lifetime_max_speed = max(odometer.lifetime_max_speed, tot_max)
+
+            # تصفير الكلية والحالية معاً
+            odometer.archived_distance = 0.0
+            odometer.archived_duration = 0
+            odometer.max_speed_record = 0.0
+            odometer.current_distance = 0.0
+            odometer.current_duration = 0
+            odometer.current_max_speed = 0.0
+            odometer.last_reset_at = timezone.now()
+            odometer.save()
+
+            return Response({
+                "success": True,
+                "message": "تم تصفير الإحصائيات الكلية وترحيلها للإحصائيات النهائية الدائمة",
+                "stats": odometer.get_all_stats()
+            }, status=status.HTTP_200_OK)
+
+        return Response({"error": "يرجى إرسال reset_type بقيمة 'current' أو 'total'"}, status=status.HTTP_400_BAD_REQUEST)

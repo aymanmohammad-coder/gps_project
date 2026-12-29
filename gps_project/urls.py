@@ -7,7 +7,7 @@ from gps_api.views import UserProfileAPI,RegisterAPI, LoginAPI, LogoutAPI,Verify
 from gps_api.views import  traccar_webhook ,GPSAlarmLogListView,GPSAlarmLogDeviceListView,ChangeDevicePinAPIView
 from gps_api.views import SyncTraccarTripsView, GPSTripListView,get_full_battery_status,get_device_battery_status,safe_engine_stop
 from gps_api.views_sms import DeviceCallAlertsAPI,AccControlAPI,DeviceAllSettingsAPI,EngineControlSMSAPI,ToggleMicView,SetSosNumbersView,GetSosNumbersView
-from gps_api.views import LiveGPSLocation_A_API,GPSDeviceDetailAPIView,DeleteGPSAlarmLogAPIView,ClearDeviceAlarmLogsView,get_device_odometer,reset_device_odometer
+from gps_api.views import DeviceOdometerControlAPI,LiveGPSLocation_A_API,GPSDeviceDetailAPIView,DeleteGPSAlarmLogAPIView,ClearDeviceAlarmLogsView,get_device_odometer,reset_device_odometer
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/auth/register/', RegisterAPI.as_view(), name='auth_register'),
@@ -22,7 +22,7 @@ urlpatterns = [
     # مسار الـ API الجديد الخاص بك
     path('api/gps/live/', LiveGPSLocationAPI.as_view(), name='live-gps-location'),
     path('api/gps/live-a/', LiveGPSLocation_A_API.as_view(), name='live-gps-location'),
-
+    path('api/gps/devices/<int:pk>/odometer/', DeviceOdometerControlAPI.as_view(), name='device-odometer-control'),
     path('api/gps/add/', AddGPSDeviceAPI.as_view(), name='add_gps_device'),
      path('api/gps/devices/<int:pk>/', GPSDeviceDetailAPIView.as_view(), name='device-detail'),
     path('api/gps/my-devices/', GetMyDevicesAPI.as_view(), name='get-my-devices'),
@@ -82,7 +82,7 @@ urlpatterns = [
 #   key     AIzaSyDCdEIDkw__SjwIdfaChCbhCCG_AA-YmQc
 # git status
 #/  git add  gps_api/utils.py gps_api/views.py gps_api/views_sms.py gps_project/urls.py gps_api/models.py gps_api/serializers.py  gps_project/settings.py
-# git commit -m " all update notif ar en tr speed"
+# git commit -m " all update calls and sms commands1"
 #git push origin main
 
 #on Aws

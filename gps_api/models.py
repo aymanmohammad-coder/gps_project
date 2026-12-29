@@ -283,86 +283,93 @@ class GPSTrip(models.Model):
 
 
 from django.db import models
-from django.utils import timezone
 from django.db.models import Sum, Max
-from django.db.models.signals import post_save
-from django.dispatch import receiver
-
-
+from django.utils import timezone
 
 class OdometerResetLog(models.Model):
-    device = models.ForeignKey(GPSDevice, on_delete=models.CASCADE, related_name='reset_logs')
-    final_distance = models.FloatField(default=0.0)       # المسافة الكلية النهائية
-    final_duration = models.DurationField(null=True, blank=True) # أو IntegerField حسب نوعها عندك
-    final_max_speed = models.FloatField(default=0.0)      # أعلى سرعة مسجلة
-    reset_at = models.DateTimeField(auto_now_add=True)    # وقت التصفير الكلي
+    RESET_TYPES = (
+        ('current', 'تصفير الرحلة الحالية -> الكلية'),
+        ('total', 'تصفير الإحصائيات الكلية -> النهائية'),
+    )
+    device = models.ForeignKey('GPSDevice', on_delete=models.CASCADE, related_name='reset_logs')
+    reset_type = models.CharField(max_length=20, choices=RESET_TYPES, default='total')
+    archived_distance = models.FloatField(default=0.0)      # المسافة التي تم تصفيرها وترحيلها
+    archived_duration = models.IntegerField(default=0)      # المدة بالثواني
+    archived_avg_speed = models.FloatField(default=0.0)     # متوسط السرعة
+    archived_max_speed = models.FloatField(default=0.0)     # أقصى سرعة مسجلة في تلك الفترة
+    reset_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        return f"{self.device.id} - {self.final_distance} km at {self.reset_at}"
+        return f"{self.device.name} [{self.reset_type}] - {self.archived_distance} km at {self.reset_at}"
+
 
 class DeviceOdometer(models.Model):
-    device = models.OneToOneField(
-        GPSDevice, 
-        on_delete=models.CASCADE, 
-        related_name='odometer'
-    )
-    archived_distance = models.FloatField(default=0.0, help_text="المسافة المجمعة من الرحلات التي تم تصفيرها")
-    archived_duration = models.IntegerField(default=0, help_text="المدة المجمعة بالثواني")
-    max_speed_record = models.FloatField(default=0.0, help_text="الرقم القياسي لأقصى سرعة منذ التفعيل")
+    device = models.OneToOneField('GPSDevice', on_delete=models.CASCADE, related_name='odometer')
+
+    # 1. بيانات الرحلة الحالية الجارية الآن (تتحدث لحظياً مع حركة السيارة وتُصفّر بزر "تصفير الحالية")
+    current_distance = models.FloatField(default=0.0, help_text="مسافة الرحلة الحالية غير المصفرة (كم)")
+    current_duration = models.IntegerField(default=0, help_text="مدة الرحلة الحالية بالثواني")
+    current_max_speed = models.FloatField(default=0.0, help_text="أقصى سرعة في الرحلة الحالية (كم/س)")
+    last_traccar_total_distance = models.FloatField(null=True, blank=True, help_text="آخر قراءة totalDistance بالمتر من Traccar")
+    last_position_time = models.DateTimeField(null=True, blank=True)
+
+    # 2. الإحصائيات الكلية (تستقبل القيم عند تصفير الحالية، وتُصفّر بزر "تصفير الكلية")
+    archived_distance = models.FloatField(default=0.0, help_text="المسافة المجمعة في الكلية (كم)")
+    archived_duration = models.IntegerField(default=0, help_text="المدة المجمعة في الكلية بالثواني")
+    max_speed_record = models.FloatField(default=0.0, help_text="الرقم القياسي لأقصى سرعة في الكلية")
+
+    # 3. الإحصائيات النهائية الدائمة (تستقبل القيم عند تصفير الكلية - لا يمكن تصفيرها أبداً)
+    lifetime_distance = models.FloatField(default=0.0, help_text="المسافة النهائية منذ تركيب الجهاز (كم)")
+    lifetime_duration = models.IntegerField(default=0, help_text="المدة النهائية بالثواني")
+    lifetime_max_speed = models.FloatField(default=0.0, help_text="الرقم القياسي النهائي للسرعة")
+
     last_reset_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 
-    def get_current_trip_stats(self):
-        """حساب إحصائيات الرحلة الحالية (المسافة، المدة، متوسط السرعة، وأقصى سرعة حالية)"""
-        trips = self.device.trips.filter(end_time__gt=self.last_reset_at)
-        agg = trips.aggregate(
-            dist=Sum('distance'),
-            dur=Sum('duration'),
-            curr_max_speed=Max('max_speed')
-        )
-        curr_dist = round(agg['dist'] or 0.0, 2)
-        curr_dur = agg['dur'] or 0
-        curr_avg_speed = round((curr_dist / (curr_dur / 3600)), 1) if curr_dur > 0 else 0.0
-        curr_max = round(agg['curr_max_speed'] or 0.0, 1)
-        
-        return {
-            "distance": curr_dist,
-            "duration": curr_dur,
-            "avg_speed": curr_avg_speed,
-            "max_speed": curr_max,
-        }
+    def get_all_stats(self):
+        """إرجاع المستويات الثلاثة + عداد السيارة الحقيقي"""
+        # 1. الحالية (المخزنة لحظياً + أي رحلات جديدة مسجلة إن وجدت)
+        curr_dist = round(self.current_distance, 2)
+        curr_dur = self.current_duration
+        curr_avg = round((curr_dist / (curr_dur / 3600)), 1) if curr_dur > 0 else 0.0
+        curr_max = round(self.current_max_speed, 1)
 
-    def get_live_total_stats(self):
-        """حساب الإحصائيات الكلية اللحظية بدون ازدواجية"""
-        current = self.get_current_trip_stats()
-        live_total_dist = round(self.archived_distance + current["distance"], 2)
-        live_total_dur = self.archived_duration + current["duration"]
-        live_total_avg_speed = round((live_total_dist / (live_total_dur / 3600)), 1) if live_total_dur > 0 else 0.0
+        # 2. الكلية اللحظية (المؤرشفة + الحالية)
+        tot_dist = round(self.archived_distance + curr_dist, 2)
+        tot_dur = self.archived_duration + curr_dur
+        tot_avg = round((tot_dist / (tot_dur / 3600)), 1) if tot_dur > 0 else 0.0
+        tot_max = round(max(self.max_speed_record, curr_max), 1)
+
+        # 3. النهائية الدائمة (النهائية المخزنة + الكلية اللحظية)
+        life_dist = round(self.lifetime_distance + tot_dist, 2)
+        life_dur = self.lifetime_duration + tot_dur
+        life_avg = round((life_dist / (life_dur / 3600)), 1) if life_dur > 0 else 0.0
+        life_max = round(max(self.lifetime_max_speed, tot_max), 1)
+
+        # 4. عداد السيارة الفعلي (قراءة التركيب + المسافة النهائية المقطوعة بالجهاز)
+        vehicle_real_odometer = round(float(self.device.installation_odometer) + life_dist, 2)
 
         return {
-            "total_distance": live_total_dist,
-            "total_avg_speed": live_total_avg_speed,
-            "max_speed_record": round(self.max_speed_record, 1),
+            "vehicle_odometer": {
+                "installation_odometer": float(self.device.installation_odometer),
+                "current_vehicle_odometer": vehicle_real_odometer,
+            },
+            "current_trip": {
+                "max_speed": curr_max,
+                "avg_speed": curr_avg,
+                "distance": curr_dist,
+                "duration_seconds": curr_dur,
+            },
+            "total_stats": {
+                "max_speed": tot_max,
+                "avg_speed": tot_avg,
+                "distance": tot_dist,
+                "duration_seconds": tot_dur,
+            },
+            "final_lifetime_stats": {
+                "max_speed": life_max,
+                "avg_speed": life_avg,
+                "distance": life_dist,
+                "duration_seconds": life_dur,
+            }
         }
-
-    def __str__(self):
-        return f"Odometer for {self.device.name}"
-
-
-# ==================== SIGNALS ====================
-
-@receiver(post_save, sender=GPSDevice)
-def create_device_odometer(sender, instance, created, **kwargs):
-    """1. إنشاء سجل عداد تلقائياً عند إضافة جهاز جديد"""
-    if created:
-        DeviceOdometer.objects.get_or_create(device=instance)
-
-
-@receiver(post_save, sender=GPSTrip)
-def update_odometer_max_speed(sender, instance, created, **kwargs):
-    """2. تحديث الرقم القياسي للسرعة تلقائياً عند وصول أي رحلة جديدة من Traccar"""
-    if created and instance.max_speed > 0:
-        odometer, _ = DeviceOdometer.objects.get_or_create(device=instance.device)
-        if instance.max_speed > odometer.max_speed_record:
-            odometer.max_speed_record = round(instance.max_speed, 1)
-            odometer.save(update_fields=['max_speed_record', 'updated_at'])
