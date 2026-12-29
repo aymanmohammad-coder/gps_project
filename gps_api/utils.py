@@ -170,7 +170,7 @@ def dispatch_device_command(device, command_key, **kwargs):
 
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-
+from gps_api.models import DeviceOdometer
 def sync_live_odometer(device, latest_position_raw):
     """
     تعكس السرعة والمسافة اللحظية القادمة من Traccar مباشرة على إحصائيات الرحلة الحالية
