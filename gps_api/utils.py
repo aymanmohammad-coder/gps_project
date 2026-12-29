@@ -65,8 +65,10 @@ DEVICE_SMS_COMMANDS = {
         # --- أوامرك السابقة ---
         "stop": "0000,900,1,1",
         "resume": "0000,900,1,0",
-        "monitor": "0000,151,3",
-        "tracker": "0000,151,0",
+        "sos_set": "0000,201,{phones}",       # حفظ الأرقام دفعة واحدة (num1,num2,num3)
+        "monitor": "0000,202,{index},1,1",   # تفعيل الرد التلقائي للتنصت للرقم رقم index
+        "tracker": "0000,202,{index},3,1",   # إلغاء التنصت التلقائي للرقم رقم index
+     
          # --- أوامر الاهتزاز الفوري (131) والسحب (132) ---
         "shock_on": "0000,131,1",       # حساس الاهتزاز الفوري بأعلى حساسية (حدث 34)
         "shock_off": "0000,131,0",
@@ -77,7 +79,7 @@ DEVICE_SMS_COMMANDS = {
         "speed_off": "0000,123,0",
         "geofence_on": "0000,125,1,1,{radius},{lat},{lon}",
         "geofence_off": "0000,127,1",
-        "sos_set": "0000,201,{phones}",
+       
         # إيقاف الاتصال الهاتفي
         "disable_call_alerts_1": "0000,206,1,0",
         "disable_call_alerts_2": "0000,206,2,0",
@@ -87,11 +89,7 @@ DEVICE_SMS_COMMANDS = {
         "enable_call_alerts_2": "0000,206,2,1,1,22,25,34,35",
         "enable_call_alerts_3": "0000,206,3,1,1,22,25,34,35",
 
-       
-        "disable_call_alerts_1": "0000,206,1,0",
-        "disable_call_alerts_2": "0000,206,2,0",
-        "disable_call_alerts_3": "0000,206,3,0",
-
+    
         "enable_sms_alerts_1": "0000,203,1,1,1,22,25,35",
         "enable_sms_alerts_2": "0000,203,2,1,1,22,25,35",
         "enable_sms_alerts_3": "0000,203,3,1,1,22,25,35",
@@ -141,6 +139,7 @@ def dispatch_device_command(device, command_key, **kwargs):
     :return: tuple (success_bool, response_dict_or_error_str, status_code)
     """
     phone = format_syrian_phone(device.phone_number)
+   
     if not phone:
         return False, "لا يوجد رقم شريحة مسجل لهذا الجهاز.", 400
 

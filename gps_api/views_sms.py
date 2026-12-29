@@ -21,9 +21,92 @@ class MicModeSerializer(serializers.Serializer):
         choices=['monitor', 'tracker'], 
         error_messages={'invalid_choice': "الحالة المرسلة غير مدعومة. يرجى إرسال 'monitor' أو 'tracker'"}
     )
+class ToggleMicView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        device = get_object_or_404(GPSDevice, pk=pk, user=request.user)
+        mode = str(request.data.get("mode", "")).strip().lower()
+
+        if mode not in ["monitor", "tracker"]:
+            return Response(
+                {"error": "يرجى إرسال monitor أو tracker"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        device_model = str(getattr(device, "model", "")).strip()
+
+        # ---------------------------------------------------------
+        # 1. جهاز Copon_303F (يرسل monitor أو tracker مباشرة فقط)
+        # ---------------------------------------------------------
+        if device_model == "Copon_303F":
+            success, data, code = dispatch_device_command(device, mode)
+            if success:
+                return Response({
+                    "success": True,
+                    "message": f"تم إرسال أمر {mode} بنجاح إلى ({device.name})",
+                    **data
+                }, status=code)
+            return Response({"success": False, "error": data}, status=code)
+
+        # ---------------------------------------------------------
+        # 2. جهاز Istartek_VT200_L
+        # ---------------------------------------------------------
+        elif device_model == "Istartek_VT200_L":
+            emergency_obj = EmergencyNumbers.objects.filter(device=device).first()
+            if not emergency_obj:
+                return Response(
+                    {"error": "لا توجد أرقام طوارئ (SOS) مسجلة لهذا الجهاز"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            sos_numbers = [
+                num.strip() for num in [
+                    emergency_obj.sos_number_1,
+                    emergency_obj.sos_number_2,
+                    emergency_obj.sos_number_3
+                ] if num and num.strip()
+            ]
+
+            if not sos_numbers:
+                return Response(
+                    {"error": "يرجى إضافة رقم طوارئ واحد على الأقل"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # في حال تفعيل التنصت (monitor): نحفظ الأرقام أولاً بـ 201 ثم نفعل التنصت 202 لكل رقم
+            if mode == "monitor":
+                phones_str = ",".join(sos_numbers)
+                dispatch_device_command(device, "sos_set", phones=phones_str)
+
+            # إرسال أمر monitor (0000,202,index,1,1) أو tracker (0000,202,index,3,1) لكل رقم محفوظ
+            last_data = {}
+            last_code = status.HTTP_200_OK
+            any_success = False
+
+            for idx in range(1, len(sos_numbers) + 1):
+                success, data, code = dispatch_device_command(device, mode, index=idx)
+                if success:
+                    any_success = True
+                    last_data = data
+                    last_code = code
+
+            if any_success:
+                return Response({
+                    "success": True,
+                    "message": f"تم إرسال أمر {mode} بنجاح إلى ({device.name})",
+                    **last_data
+                }, status=last_code)
+
+            return Response({"success": False, "error": "فشل إرسال الأمر للجهاز"}, status=status.HTTP_502_BAD_GATEWAY)
+
+        return Response(
+            {"error": f"نوع الجهاز ({device_model}) غير مدعوم لهذه العملية"},
+            status=status.HTTP_400_BAD_REQUEST
+        )
 
 from .utils import dispatch_device_command
-class ToggleMicView(APIView):
+class ToggleMicView_12_29(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
